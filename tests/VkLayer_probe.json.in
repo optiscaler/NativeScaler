@@ -1,0 +1,11 @@
+{
+    "file_format_version": "1.2.0",
+    "layer": {
+        "name": "VK_LAYER_NATIVESCALER_probe",
+        "type": "INSTANCE",
+        "library_path": "@CMAKE_CURRENT_BINARY_DIR@/test_layers/libns_probe_layer.so",
+        "api_version": "1.4.0",
+        "implementation_version": "1",
+        "description": "Remembers what the driver gets, for NativeScaler's tests"
+    }
+}

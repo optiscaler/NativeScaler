@@ -1,0 +1,17 @@
+{
+    "file_format_version": "1.2.0",
+    "layer": {
+        "name": "VK_LAYER_NATIVESCALER_overlay",
+        "type": "GLOBAL",
+        "library_path": "@LAYER_LIBRARY_PATH@",
+        "api_version": "1.4.303",
+        "implementation_version": "1",
+        "description": "NativeScaler",
+        "enable_environment": {
+            "NATIVESCALER": "1"
+        },
+        "disable_environment": {
+            "DISABLE_NATIVESCALER": "1"
+        }
+    }
+}

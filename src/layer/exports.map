@@ -1,0 +1,17 @@
+{
+    global:
+        vkNegotiateLoaderLayerInterfaceVersion;
+        # The FidelityFX API as an input, see ffx_input.cpp
+        ffxCreateContext;
+        ffxDestroyContext;
+        ffxConfigure;
+        ffxQuery;
+        ffxDispatch;
+        # In place of the driver's libnvidia-ngx.so.1, see ngx.cpp
+        NVSDK_NGX_VULKAN_*;
+        NVSDK_NGX_UpdateFeature;
+        # For plugins, see plugin_sdk/nativescaler_plugin.h
+        OptiRegisterPlugin;
+    local:
+        *;
+};

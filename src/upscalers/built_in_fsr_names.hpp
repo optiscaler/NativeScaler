@@ -1,0 +1,23 @@
+// Included before every file of third_party/fidelityfx-fsr3. The layer exports functions of the same names for programs that use the
+// FidelityFX API, and it isn't linked to libvulkan: built_in_fsr.cpp has these.
+#pragma once
+
+#define ffxCreateContext nsFsrCreateContext
+#define ffxDestroyContext nsFsrDestroyContext
+#define ffxConfigure nsFsrConfigure
+#define ffxQuery nsFsrQuery
+#define ffxDispatch nsFsrDispatch
+
+#define vkAllocateMemory nsFsrVkAllocateMemory
+#define vkCreateBuffer nsFsrVkCreateBuffer
+#define vkCreateImage nsFsrVkCreateImage
+#define vkDestroyBuffer nsFsrVkDestroyBuffer
+#define vkDestroyImage nsFsrVkDestroyImage
+#define vkEnumerateDeviceExtensionProperties nsFsrVkEnumerateDeviceExtensionProperties
+#define vkGetBufferMemoryRequirements nsFsrVkGetBufferMemoryRequirements
+#define vkGetDeviceProcAddr nsFsrVkGetDeviceProcAddr
+#define vkGetImageMemoryRequirements nsFsrVkGetImageMemoryRequirements
+#define vkGetPhysicalDeviceFeatures2 nsFsrVkGetPhysicalDeviceFeatures2
+#define vkGetPhysicalDeviceMemoryProperties nsFsrVkGetPhysicalDeviceMemoryProperties
+#define vkGetPhysicalDeviceProperties nsFsrVkGetPhysicalDeviceProperties
+#define vkGetPhysicalDeviceProperties2 nsFsrVkGetPhysicalDeviceProperties2

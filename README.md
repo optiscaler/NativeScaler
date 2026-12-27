@@ -1,0 +1,113 @@
+# NativeScaler
+
+[OptiScaler](https://github.com/optiscaler/OptiScaler) for native Linux games. It is a Vulkan layer that runs inside the game, replaces
+its DLSS with FSR 4, FSR 3.1 or another upscaler, and has OptiScaler's menu. No files of the game are changed.
+
+- **Upscalers:** FSR 3.1.6 and FSR 2.3.4 are built in. FSR 4 comes from [fsr4-vk](https://github.com/Astyyyyy/fsr4-vk), and other libraries with
+  the FidelityFX API can be added.
+- **Inputs:** DLSS, also in games that only offer it on NVIDIA GPUs, and programs that use the FidelityFX API on Vulkan.
+- **From OptiScaler:** sharpening, output scaling, upscale ratios, FPS overlay and limit, present mode, mipmap bias, anisotropic filtering, GPU
+  spoofing, themes and plugins.
+
+**This is experimental.** It works in Baldur's Gate 3 (native version) and BeamNG.drive on an AMD GPU with Mesa. Programs with the
+FidelityFX API were only tested with a demo; other games, NVIDIA GPUs and HDR are untested. Don't use it in games with anti-cheat.
+
+For Windows games with Proton, use OptiScaler itself.
+
+## Build and install
+
+There are no binaries, a library built on a new system doesn't load on older ones. You need CMake, Ninja, a C++20 compiler, `glslc`, FreeType,
+and the headers of Vulkan and SDL2.
+
+```sh
+cmake -S . -B build -G Ninja -DNATIVESCALER_TESTS=OFF
+cmake --build build
+cmake --install build
+```
+
+This installs for your user only, to `~/.local/lib/nativescaler` and `~/.local/share/vulkan/implicit_layer.d`. Close games that use
+NativeScaler first. To uninstall, delete `~/.local/lib/nativescaler` and `VkLayer_NATIVESCALER.json` in the second folder.
+
+**For FSR 4**, build fsr4-vk and put its `amd_fidelityfx_upscaler_vk.so` into `~/.local/lib/nativescaler`, or let the install copy it with
+`-DNATIVESCALER_FFX_PROVIDER=/path/to/amd_fidelityfx_upscaler_vk.so`. Without it, or on a GPU that can't run it, FSR 3.1 is used.
+
+## Use
+
+1. Set the game's launch options in Steam to `NATIVESCALER=1 %command%`. Games without it aren't affected.
+2. Select **DLSS** in the game's graphics settings.
+3. Press **Insert** for the menu.
+
+If the game doesn't offer DLSS on your GPU, turn on both options in **Compatibility > Spoofing**, save and restart the game. With an NVIDIA GPU
+the game's DLSS stays unless `VulkanUpscaler=ffx` is set.
+
+| Key | |
+|---|---|
+| Insert | menu |
+| Page Up | FPS overlay |
+| Page Down | next type of the FPS overlay |
+
+While the menu is open, the game gets no keyboard, mouse or gamepad input.
+
+### Menu
+
+- **Upscaling:** the upscaler, sharpening, upscale ratios and output scaling. The entry marked FFX is `amd_fidelityfx_upscaler_vk.so`, and **FFX
+  Upscaler** picks one of those it has. When an upscaler fails, FSR 2.3.4 takes over. New ratios apply when the game's upscaler preset is changed.
+- **Textures:** mipmap bias and anisotropic filtering, for samplers the game creates after the change. Some games need a restart.
+- **Latency:** FPS limit and present mode.
+- **Compatibility:** init flags, spoofing and which inputs are used.
+- **Menu:** theme, scale, keys and the FPS overlay.
+
+### Settings
+
+**Save Settings** writes `NativeScaler.ini` next to the game's executable, or `~/.config/nativescaler/<executable>.ini` when that folder is read-only.
+`NATIVESCALER_CONFIG=/path/file.ini` picks another one. It has the sections, keys and values of `OptiScaler.ini`, so a renamed copy of
+one works. `auto` means the default.
+
+### Plugins and other upscalers
+
+| | Next to the game's executable | For all games |
+|---|---|---|
+| OptiScaler plugins, built for Linux | `OptiScaler/plugins` | `~/.local/lib/nativescaler/plugins` |
+| Upscalers with the FidelityFX API | `OptiScaler/custom/<name>/ffx_vk` | `~/.local/lib/nativescaler/custom/<name>/ffx_vk` |
+
+An upscaler can list the Vulkan features it needs in a file. See [plugin_sdk](plugin_sdk/README.md) for that and for writing plugins.
+
+### Problems
+
+Turn on **Status > Logging > To File**, or set `LogToFile=true` in `[Log]`. The log is `~/.local/state/nativescaler/<executable>.log`, please add it to
+a bug report together with your GPU, driver and distribution.
+
+## Known limits
+
+- Input works in games that use SDL2 or SDL3 as a shared library, or have it built in and export its symbols (BeamNG.drive). A built-in SDL
+  without them (Unity), GLFW, X11 or Wayland directly aren't supported, the menu can't be opened there. When a game keeps SDL's functions on the heap, the menu works, but keyboard, mouse and
+  gamepad state the game asks for isn't blocked.
+- Games that looked NGX's functions up before they created their Vulkan instance and keep them on the heap aren't covered.
+- Offsets into the input images (`DLSS.Input.*.Subrect.Base`) aren't supported, the log says when a game uses them.
+  Baldur's Gate 3 may with split screen.
+- The FidelityFX API is only taken over from a shared `amd_fidelityfx_*_vk.so`. Function pointers that a program looked up before
+  it created its Vulkan instance and keeps on the heap aren't found.
+- With FSR 4 an output size that isn't divisible by 8 is made a few pixels larger and scaled back. Not with display resolution
+  motion vectors, the image is off by a pixel or two then.
+- No ray reconstruction and no frame generation.
+- HDR output has shaders but has not been tested.
+
+## Development
+
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) has the source map and the tests, [docs/INJECTING.md](docs/INJECTING.md) explains how the layer gets into
+native games.
+
+## License
+
+GPL-3.0, see [LICENSE](LICENSE). Menu, shaders and much else come from OptiScaler (GPL-3.0). NativeScaler isn't made or endorsed by AMD, NVIDIA or
+the OptiScaler project.
+
+| | License |
+|---|---|
+| `plugin_sdk`, except the sample | MIT |
+| `src/layer/vulkan_features.inc`, from Khronos' `vk.xml` | MIT |
+| `third_party/fidelityfx-api`, `third_party/fidelityfx-fsr3`: AMD FidelityFX SDK | MIT |
+| `third_party/imgui`: Dear ImGui, ImGuiNotify | MIT |
+| `third_party/imgui/imgui_modern_font.h`: from Wine | LGPL-2.1 or later |
+| `third_party/hack`: Hack font | MIT and Bitstream Vera |
+| `third_party/optiscaler_shaders` | GPL-3.0, with parts under others, see its [LICENSES.md](third_party/optiscaler_shaders/LICENSES.md) |
