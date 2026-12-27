@@ -911,6 +911,12 @@ std::filesystem::path library_folder()
     return std::filesystem::path(self.dli_fname ? self.dli_fname : "").parent_path();
 }
 
+std::filesystem::path user_folder()
+{
+    const char* home = std::getenv("HOME");
+    return home && *home ? std::filesystem::path(home) / ".local/lib/nativescaler" : std::filesystem::path();
+}
+
 std::filesystem::path option_path(const std::string& value)
 {
     if (value.size() > 1 && value[1] == ':')
@@ -932,8 +938,8 @@ const std::vector<std::filesystem::path>& opti_folders()
         const auto& option = config().OptiDllPath;
         // Not the executable's folder itself, which OptiScaler falls back to: games have libraries in a plugins folder there
         for (const auto& folder : { option_path(option.has_value() && !option.value().empty() ? option.value() : "OptiScaler"),
-                                    library_folder() })
-            if (!folder.empty() && std::filesystem::is_directory(folder, ec))
+                                    user_folder(), library_folder() })
+            if (!folder.empty() && std::filesystem::is_directory(folder, ec) && std::ranges::find(found, folder) == found.end())
                 found.push_back(folder);
         return found;
     }();

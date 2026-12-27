@@ -1,0 +1,41 @@
+# Builds the current main branch: makepkg -si
+pkgname=nativescaler-git
+pkgver=0.1.0.r1.g0000000
+pkgrel=1
+pkgdesc="OptiScaler for native Linux games: replaces a game's DLSS with FSR and has OptiScaler's menu"
+arch=('x86_64')
+url="https://github.com/optiscaler/NativeScaler"
+license=('GPL-3.0-only AND MIT AND LGPL-2.1-or-later AND Bitstream-Vera')
+depends=('freetype2' 'glibc' 'vulkan-icd-loader')
+makedepends=('cmake' 'git' 'ninja' 'sdl2' 'shaderc' 'vulkan-headers')
+provides=('nativescaler')
+conflicts=('nativescaler')
+source=("$pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd "$pkgname"
+    local version
+    version=$(sed -n 's/^project(NativeScaler VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+    printf '%s.r%s.g%s' "$version" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+    cmake -S "$pkgname" -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=None \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DNATIVESCALER_TESTS=OFF \
+        -Wno-dev
+    cmake --build build
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+    install -Dm644 "$pkgname"/README.md -t "$pkgdir/usr/share/doc/$pkgname"
+    install -Dm644 "$pkgname"/plugin_sdk/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE.plugin_sdk"
+    install -Dm644 "$pkgname"/third_party/fidelityfx-fsr3/LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE.fidelityfx"
+    install -Dm644 "$pkgname"/third_party/hack/LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE.hack"
+    install -Dm644 "$pkgname"/third_party/imgui/LICENSE.txt "$pkgdir/usr/share/licenses/$pkgname/LICENSE.imgui"
+    install -Dm644 "$pkgname"/third_party/imgui/ImGuiNotify_LICENSE.txt "$pkgdir/usr/share/licenses/$pkgname/LICENSE.imguinotify"
+    install -Dm644 "$pkgname"/third_party/optiscaler_shaders/LICENSES.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE.shaders"
+}

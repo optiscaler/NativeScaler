@@ -27,7 +27,7 @@ namespace
 {
 constexpr const char* kFsr4Library = "amd_fidelityfx_upscaler_vk.so";
 
-// A path from the config may be the library or its folder. The default is next to this library.
+// A path from the config may be the library or its folder. The default is the user's folder, then next to this library.
 std::filesystem::path fsr4_path()
 {
     namespace fs = std::filesystem;
@@ -40,7 +40,8 @@ std::filesystem::path fsr4_path()
                 path = fs::path(home) / option.value().substr(2);
         return fs::is_directory(path, ec) ? path / kFsr4Library : path;
     }
-    return library_folder() / kFsr4Library;
+    const auto user = user_folder();
+    return (!user.empty() && fs::exists(user / kFsr4Library, ec) ? user : library_folder()) / kFsr4Library;
 }
 
 struct Loaded

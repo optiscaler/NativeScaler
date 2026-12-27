@@ -45,7 +45,7 @@ std::optional<VkPresentModeKHR> mode_to_force(const Swapchain& swapchain)
 // Size of the structs a swapchain's create info and a present info can have, 0 for unknown ones
 size_t chain_struct_size(VkStructureType type)
 {
-    switch (type)
+    switch (int(type)) // not all of them are in older headers
     {
     // VkSwapchainCreateInfoKHR
     case VK_STRUCTURE_TYPE_DEVICE_GROUP_SWAPCHAIN_CREATE_INFO_KHR: return sizeof(VkDeviceGroupSwapchainCreateInfoKHR);
@@ -66,7 +66,7 @@ size_t chain_struct_size(VkStructureType type)
     case VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR: return sizeof(VkPresentRegionsKHR);
     case VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE: return sizeof(VkPresentTimesInfoGOOGLE);
     case VK_STRUCTURE_TYPE_PRESENT_TIMINGS_INFO_EXT: return sizeof(VkPresentTimingsInfoEXT);
-    case VK_STRUCTURE_TYPE_SET_PRESENT_CONFIG_NV: return sizeof(VkSetPresentConfigNV);
+    case VkStructureType(1000613000): return sizeof(VkSetPresentConfigNV); // older headers have its name in vulkan_beta.h
     case VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_KHR: return sizeof(VkSwapchainPresentFenceInfoKHR);
     case VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_MODE_INFO_KHR: return sizeof(VkSwapchainPresentModeInfoKHR);
     default: return 0;

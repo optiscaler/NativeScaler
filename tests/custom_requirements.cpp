@@ -94,6 +94,7 @@ static bool run(const Case& c, Chain chain)
     std::ofstream(config) << "[Libraries]\nOptiDllPath=" << (folder / "opti").string() << "\nFfxVkSRPath=" << (folder / "none.so").string()
                           << "\n[Upscalers]\nVulkanUpscaler=" << (c.selected.empty() ? "auto" : c.selected) << "\n";
     setenv("NATIVESCALER_CONFIG", config.c_str(), 1);
+    setenv("HOME", folder.c_str(), 1); // not the upscalers installed there
     if (c.failing)
         setenv("NS_PROBE_FAIL", std::to_string(c.failing).c_str(), 1);
 

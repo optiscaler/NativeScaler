@@ -309,8 +309,8 @@ The hooks around the filter do what SDL only allows on the event thread, and ans
 
 ## Steam runtimes (pressure-vessel)
 
-- User layers are imported into the container by themselves. `$HOME` and `/tmp` are the real ones, `/usr` isn't: the
-  library has to be somewhere under `$HOME`.
+- User layers are imported into the container by themselves. `$HOME` and `/tmp` are the real ones, `/usr` isn't.
+  A layer from the host's `/usr` is imported as well (tested with sniper and SteamLinuxRuntime_4), but only its library, not what lies next to it.
 - The container used the *host's* glibc here because it was newer. That is why a layer built on the host loads at all.
   A layer built on a new system won't load on one with an older glibc, so **binaries for other people have to be built
   against an old glibc** (2.31 for sniper).

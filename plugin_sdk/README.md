@@ -10,8 +10,8 @@ code for them builds for both. A plugin needs only these headers. Three ways to 
 | `nativescaler_plugin.h` | libraries that are in the process already, another Vulkan layer for example | `OptiRegisterWithNativeScaler("Name", Init)` after `vkCreateInstance` |
 | `custom` folder | upscalers with the FidelityFX API | Put the `.so` into `OptiScaler/custom/<name>/ffx_vk`, it can export `OptiPluginInit` too |
 
-The `OptiScaler` folder can be another one, `OptiDllPath` in `[Libraries]`. `plugins` and `custom` next to `libnativescaler.so`
-(`~/.local/lib/nativescaler`) are for all games; with the same name the game's own goes first.
+The `OptiScaler` folder can be another one, `OptiDllPath` in `[Libraries]`. `plugins` and `custom` in
+`~/.local/lib/nativescaler` are for all games; with the same name the game's own goes first.
 
 ## Registering yourself
 

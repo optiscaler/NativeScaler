@@ -112,7 +112,7 @@ The first two events are Insert itself, pressed and released: shortcuts act on r
 menu is closed.
 
 With DLSS: `--dlss` renders a known scene below the output size and measures the upscaled image against the exact one.
-`NATIVESCALER_CONFIG` can point to a config with `FfxVkSRPath` when the provider isn't next to the build (section `[Libraries]`),
+`NATIVESCALER_CONFIG` can point to a config with `FfxVkSRPath` when the provider isn't next to the build or in `~/.local/lib/nativescaler` (section `[Libraries]`),
 and `LogToFile=true` in `[Log]` to get a log: it says whether FSR 4 or 3.1 was used.
 
 ```sh

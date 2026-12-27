@@ -1,4 +1,6 @@
 /build*/
 /.cache/
+/packaging/arch/*
+!/packaging/arch/PKGBUILD
 /CLAUDE.md
 /NOTES.md

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 project(NativeScaler VERSION 0.1.0 LANGUAGES C CXX)
 
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-    # Per-user install: pressure-vessel shares $HOME with the game, but not /usr.
+    # For one user, needs no root. packaging/arch installs to /usr
     set(CMAKE_INSTALL_PREFIX "$ENV{HOME}/.local" CACHE PATH "" FORCE)
 endif()
 if(NOT CMAKE_BUILD_TYPE)
@@ -23,7 +23,31 @@ set(NATIVESCALER_NGX_SDK "" CACHE FILEPATH "NVIDIA's static libnvsdk_ngx.a for t
 set(NATIVESCALER_SDL3_STATIC "" CACHE FILEPATH "A static libSDL3.a for the test application testapp_sdl3_static")
 set(NATIVESCALER_FFX_PROVIDER "" CACHE FILEPATH "fsr4-vk's amd_fidelityfx_upscaler_vk.so, to install next to the layer")
 
-find_path(VULKAN_HEADERS_DIR vulkan/vk_layer.h REQUIRED)
+# Many distributions have older ones than the layer needs, which knows the structs of recent extensions
+set(VULKAN_HEADERS_NEEDED 335)
+find_path(VULKAN_HEADERS_DIR vulkan/vk_layer.h)
+set(headers_version 0)
+if(VULKAN_HEADERS_DIR)
+    file(STRINGS "${VULKAN_HEADERS_DIR}/vulkan/vulkan_core.h" headers_version REGEX "^#define VK_HEADER_VERSION [0-9]+")
+    string(REGEX REPLACE "[^0-9]" "" headers_version "${headers_version}")
+endif()
+if(headers_version LESS VULKAN_HEADERS_NEEDED)
+    set(headers 1.4.370)
+    message(STATUS "The Vulkan headers are missing or older than 1.4.${VULKAN_HEADERS_NEEDED}, using ${headers} from Khronos")
+    set(headers_dir "${CMAKE_CURRENT_BINARY_DIR}/Vulkan-Headers-${headers}")
+    if(NOT EXISTS "${headers_dir}/include/vulkan/vk_layer.h")
+        set(archive "${CMAKE_CURRENT_BINARY_DIR}/vulkan-headers.tar.gz")
+        file(DOWNLOAD "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v${headers}.tar.gz" "${archive}"
+            EXPECTED_HASH SHA256=7d26bdd22ada1173c8c537d6bea68e31a2bad9a019419d4572f24a1614d98e87 STATUS status)
+        list(GET status 0 failed)
+        if(failed)
+            message(FATAL_ERROR "Can't download the Vulkan headers: ${status}\n"
+                "Without a connection, set VULKAN_HEADERS_DIR to the include folder of newer ones")
+        endif()
+        file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+    set(VULKAN_HEADERS_DIR "${headers_dir}/include" CACHE PATH "" FORCE)
+endif()
 find_package(Freetype REQUIRED)
 # Headers only: the layer uses whatever SDL2 the game has already loaded.
 find_path(SDL2_HEADERS_DIR SDL2/SDL_events.h REQUIRED)

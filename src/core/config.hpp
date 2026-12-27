@@ -357,10 +357,11 @@ bool reload_changed_config();
 const std::filesystem::path& config_path();
 std::filesystem::path xdg_dir(const char* variable, const char* home_fallback);
 
-// Where OptiScaler's "plugins" and "custom" folders may be: OptiDllPath or OptiScaler next to the executable, then the
-// folder of this library, for all games. Only those that exist.
+// Where OptiScaler's "plugins" and "custom" folders may be: OptiDllPath or OptiScaler next to the executable, then for all
+// games user_folder() and the folder of this library. Only those that exist.
 const std::vector<std::filesystem::path>& opti_folders();
 std::filesystem::path library_folder(); // of this library
+std::filesystem::path user_folder();    // ~/.local/lib/nativescaler, the same unless a package installed it. Empty without $HOME
 std::filesystem::path option_path(const std::string& value); // relative to the executable, empty for one of a Windows drive
 
 // Values that aren't options of ours, for plugins and custom upscalers. From any thread. Names ignore the case.

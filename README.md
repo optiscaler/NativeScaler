@@ -16,20 +16,59 @@ For Windows games with Proton, use OptiScaler itself.
 
 ## Build and install
 
-There are no binaries, a library built on a new system doesn't load on older ones. You need CMake, Ninja, a C++20 compiler, `glslc`, FreeType,
-and the headers of Vulkan and SDL2.
+There are no binaries yet, a library built on a new system doesn't load on older ones. Close games that use NativeScaler before you update it.
+
+### Arch Linux
 
 ```sh
-cmake -S . -B build -G Ninja -DNATIVESCALER_TESTS=OFF
-cmake --build build
-cmake --install build
+git clone https://github.com/optiscaler/NativeScaler.git
+cd NativeScaler/packaging/arch
+makepkg -si
 ```
 
-This installs for your user only, to `~/.local/lib/nativescaler` and `~/.local/share/vulkan/implicit_layer.d`. Close games that use
-NativeScaler first. To uninstall, delete `~/.local/lib/nativescaler` and `VkLayer_NATIVESCALER.json` in the second folder.
+This installs the package `nativescaler-git` for all users. Run `makepkg -si` again to update, `sudo pacman -R nativescaler-git` removes it.
 
-**For FSR 4**, build fsr4-vk and put its `amd_fidelityfx_upscaler_vk.so` into `~/.local/lib/nativescaler`, or let the install copy it with
-`-DNATIVESCALER_FFX_PROVIDER=/path/to/amd_fidelityfx_upscaler_vk.so`. Without it, or on a GPU that can't run it, FSR 3.1 is used.
+### Other distributions
+
+1. Install what the build needs:
+
+   **Debian 13, Ubuntu 24.04 or newer, and distributions based on them**
+
+   ```sh
+   sudo apt install git cmake ninja-build g++ glslc libfreetype-dev libsdl2-dev
+   ```
+
+   **Fedora**
+
+   ```sh
+   sudo dnf install git cmake ninja-build gcc-c++ libstdc++-static glslc freetype-devel vulkan-headers SDL2-devel
+   ```
+
+   **openSUSE Tumbleweed**
+
+   ```sh
+   sudo zypper install git cmake ninja gcc-c++ shaderc freetype2-devel vulkan-headers SDL2-devel
+   ```
+
+2. Build and install it for your user:
+
+   ```sh
+   git clone https://github.com/optiscaler/NativeScaler.git
+   cd NativeScaler
+   cmake -S . -B build -G Ninja -DNATIVESCALER_TESTS=OFF
+   cmake --build build
+   cmake --install build
+   ```
+
+The files are in `~/.local/lib/nativescaler` and `~/.local/share/vulkan/implicit_layer.d`. To uninstall, delete the first folder and
+`VkLayer_NATIVESCALER.json` in the second. Don't combine this with the Arch package.
+
+When the distribution's Vulkan headers are too old, as in Debian and Ubuntu, CMake downloads newer ones from Khronos into the build folder.
+
+### FSR 4
+
+Build [fsr4-vk](https://github.com/Astyyyyy/fsr4-vk) and put its `amd_fidelityfx_upscaler_vk.so` into `~/.local/lib/nativescaler`, create the folder if there is
+none. Without it, or on a GPU that can't run it, FSR 3.1 is used.
 
 ## Use
 

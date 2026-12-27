@@ -37,6 +37,7 @@ struct Extension
     uint32_t version; // 0: not listed, only taken out when the driver doesn't have it
     VkStructureType features = VK_STRUCTURE_TYPE_MAX_ENUM;
 };
+constexpr VkStructureType kPresentMeteringFeatures = VkStructureType(1000613001); // older headers have its name in vulkan_beta.h
 constexpr Extension kExtensions[] = {
     { VK_NVX_BINARY_IMPORT_EXTENSION_NAME, VK_NVX_BINARY_IMPORT_SPEC_VERSION },
     { VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME, VK_NVX_IMAGE_VIEW_HANDLE_SPEC_VERSION },
@@ -45,7 +46,7 @@ constexpr Extension kExtensions[] = {
     { VK_EXT_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME, VK_EXT_BUFFER_DEVICE_ADDRESS_SPEC_VERSION,
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_EXT },
     { VK_NV_OPTICAL_FLOW_EXTENSION_NAME, 0, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPTICAL_FLOW_FEATURES_NV },
-    { VK_NV_PRESENT_METERING_EXTENSION_NAME, 0, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_METERING_FEATURES_NV },
+    { VK_NV_PRESENT_METERING_EXTENSION_NAME, 0, kPresentMeteringFeatures },
     { VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, 0 },
 };
 
@@ -183,7 +184,7 @@ VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysicalDevi
 // Size of the structs that games have in a VkDeviceCreateInfo, 0 for others
 size_t chain_struct_size(VkStructureType type)
 {
-    switch (type)
+    switch (int(type)) // not all of them are in older headers
     {
 #define X(type, name) case VK_STRUCTURE_TYPE_##type: return sizeof(name);
     X(LOADER_DEVICE_CREATE_INFO, VkLayerDeviceCreateInfo)
@@ -271,7 +272,6 @@ size_t chain_struct_size(VkStructureType type)
     X(PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT, PageableDeviceLocalMemoryFeaturesEXT)
     X(PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR, PipelineExecutablePropertiesFeaturesKHR)
     X(PRESENT_ID_FEATURES_KHR, PresentIdFeaturesKHR)
-    X(PRESENT_METERING_FEATURES_NV, PresentMeteringFeaturesNV)
     X(PRESENT_MODE_FIFO_LATEST_READY_FEATURES_KHR, PresentModeFifoLatestReadyFeaturesKHR)
     X(PRESENT_WAIT_FEATURES_KHR, PresentWaitFeaturesKHR)
     X(PRIMITIVE_TOPOLOGY_LIST_RESTART_FEATURES_EXT, PrimitiveTopologyListRestartFeaturesEXT)
@@ -295,6 +295,7 @@ size_t chain_struct_size(VkStructureType type)
     X(WORKGROUP_MEMORY_EXPLICIT_LAYOUT_FEATURES_KHR, WorkgroupMemoryExplicitLayoutFeaturesKHR)
     X(YCBCR_IMAGE_ARRAYS_FEATURES_EXT, YcbcrImageArraysFeaturesEXT)
 #undef X
+    case kPresentMeteringFeatures: return sizeof(VkPhysicalDevicePresentMeteringFeaturesNV);
     default: return 0;
     }
 }
