@@ -158,7 +158,7 @@ between FSR 4, 3.1 and 2 while it runs, with `NATIVESCALER_RELOAD=1` and `NATIVE
         set:Upscalers.VulkanUpscaler=fsr22 wait:40 quality:2
 ```
 
-Frame generation, with `Enabled=true`, `FGInput=upscaler` and `FGOutput=flipmeter` in `[FrameGen]` and the probe layer
+Frame generation, with `Enabled=true` and `FGInput=upscaler` in `[FrameGen]` and the probe layer
 below. `fg:N` takes the images that the driver gets and looks where the scene is in each of them, `fgshot:PREFIX` saves them. FSR FG, the default, only does
 2X. `cut:0` changes the picture from one frame to the next, which it has to notice by itself. `NATIVESCALER_FLIP_METER=cpu` turns `VK_EXT_present_timing` off:
 

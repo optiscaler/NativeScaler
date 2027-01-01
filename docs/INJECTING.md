@@ -255,8 +255,8 @@ Frame generation, `src/framegen/swapchain.cpp`. Works in BeamNG.drive, and in th
 
 ## FSR 3.1's frame generation without its swapchain
 
-`src/framegen/fsr_generator.cpp`, changes to AMD's source in `third_party/fidelityfx-fsr3/README.md`. Works in the fake game on RADV, a real game and other GPUs are **(untested)**,
-HDR too.
+`src/framegen/fsr_generator.cpp`, changes to AMD's source in `third_party/fidelityfx-fsr3/README.md`. Works in BeamNG.drive and the fake game on RADV. Other GPUs and HDR are
+**(untested)**.
 
 - `FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY` in `ffxConfigure`, then the prepare and the generate dispatch in the same command buffer. It runs on a queue without
   graphics.

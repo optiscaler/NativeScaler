@@ -1,10 +1,10 @@
 #pragma once
 
-// Frame generation, as OptiScaler's Flip Meter output does it: one swapchain for every generator. The parts are
+// Frame generation. There is one swapchain for every generator, so unlike in OptiScaler there is no FGOutput to choose. The parts are
 //   inputs.hpp      what the game's frames bring along, from the upscaler's calls
 //   generator.hpp   what makes the frames: FSR 3.1, and libraries with DLSSG's API
 //   swapchain.hpp   takes the game's presents and shows everything in time
-// and this is what the layer, the upscaler and the menu see of it. FGInput and FGOutput count from when the game starts: without them
+// and this is what the layer, the upscaler and the menu see of it. FGInput counts from when the game starts: without it
 // none of this exists, and the game has the driver's swapchain.
 
 #include "core/config.hpp"

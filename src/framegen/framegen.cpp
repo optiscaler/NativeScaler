@@ -36,7 +36,7 @@ void decide()
     static std::once_flag once;
     std::call_once(once, [] {
         const auto& c = config();
-        g_active = is(c.FGInput.value_or_default(), "upscaler") && is(c.FGOutput.value_or_default(), "flipmeter");
+        g_active = is(c.FGInput.value_or_default(), "upscaler");
         if (g_active)
             LOG_INFO("framegen: on for this game, generator %s", c.FGNvngxReplacement.value_or_default().c_str());
     });

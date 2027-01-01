@@ -97,7 +97,7 @@ static bool run(const Case& c, Chain chain)
     std::ofstream(config) << "[Libraries]\nOptiDllPath=" << (folder / "opti").string() << "\nFfxVkSRPath=" << (folder / "none.so").string()
                           << "\n[Upscalers]\nVulkanUpscaler=" << (c.selected.empty() ? "auto" : c.selected) << "\n";
     if (!c.generator.empty())
-        std::ofstream(config, std::ios::app) << "[FrameGen]\nFGInput=upscaler\nFGOutput=flipmeter\nFGNvngxReplacement=" << c.generator << "\n";
+        std::ofstream(config, std::ios::app) << "[FrameGen]\nFGInput=upscaler\nFGNvngxReplacement=" << c.generator << "\n";
     setenv("NATIVESCALER_CONFIG", config.c_str(), 1);
     setenv("HOME", folder.c_str(), 1); // not the upscalers installed there
     if (c.failing)

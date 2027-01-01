@@ -125,11 +125,10 @@ struct Config
     // [Upscalers]
     Option<std::string> VulkanUpscaler { "ffx", SoftDefault }; // auto: leaves DLSS alone when there is an NVIDIA GPU
 
-    // [FrameGen], the input and output are read when the game starts
+    // [FrameGen], the input is read when the game starts
     Option<bool> FGEnabled { false, SoftDefault };
     Option<std::string> FGInput { "nofg" };   // nofg or upscaler. OptiScaler's others are kept, but do nothing
-    Option<std::string> FGOutput { "nofg" };  // nofg or flipmeter
-    Option<std::string> FGNvngxReplacement { "FSR FG" }; // the name of a generator, for others the fallback is used
+    Option<std::string> FGNvngxReplacement { "FSR FG" }; // FG Provider in the menu, the name of a generator. For others the fallback is used
     Option<bool> FGSkipReset { false };
 
     // [FlipMeter]

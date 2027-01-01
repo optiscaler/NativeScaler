@@ -11,8 +11,7 @@ its DLSS with FSR 4, FSR 3.1 or another upscaler, can generate frames, and has O
 - **From OptiScaler:** sharpening, output scaling, upscale ratios, FPS overlay and limit, present mode, mipmap bias, anisotropic filtering, GPU
   spoofing, themes and plugins.
 
-**This is experimental.** It works in Baldur's Gate 3 (native version) and BeamNG.drive on an AMD GPU with Mesa. Programs with the
-FidelityFX API were only tested with a demo; other games, NVIDIA GPUs and HDR are untested. Don't use it in games with anti-cheat.
+**This is experimental**, and mainly made for AMD GPUs with Mesa so far. Don't use it in games with anti-cheat.
 
 For Windows games with Proton, use OptiScaler itself.
 
@@ -72,33 +71,6 @@ When the distribution's Vulkan headers are too old, as in Debian and Ubuntu, CMa
 Build [fsr4-vk](https://github.com/Astyyyyy/fsr4-vk) and put its `amd_fidelityfx_upscaler_vk.so` into `~/.local/lib/nativescaler`, create the folder if there is
 none. Without it, or on a GPU that can't run it, FSR 3.1 is used.
 
-### Frame generation
-
-**New and hardly tested in games**, FSR 3.1's hasn't been tried in one yet. It doesn't matter which upscaler you use. What generates the frames:
-
-- **FSR FG:** FSR 3.1's, built in. 2X only, runs on every GPU the FSR 3.1 upscaler runs on, and takes over when another one is missing or fails. About 1 ms at 2560x1440 on
-  an RX 9070 XT.
-- [Another library](#plugins-and-other-upscalers), up to 6X.
-
-1. In **Frame Gen**, set **FG Input** to OptiFG (Upscaler) and **FG Output** to Flip Meter. Save the settings and restart the game.
-   What generates the frames is selected under **FG Nvngx Replacement**, also while the game runs.
-2. Pick 2X, or up to 6X when the library can, under **Flip Meter Settings**. The status shows when it is on. **End** turns it on and off.
-
-Use it with VRR and in fullscreen, and keep the output a bit below the display's refresh rate with **Latency > FPS Limit**. The limit counts generated
-frames too: 120 with 2X is 60 from the game.
-NativeScaler shows each frame at its time in one of two ways, the menu says which one is used:
-
-- **Held by the compositor:** with `VK_EXT_present_timing`, on Wayland with a recent Mesa and compositor.
-- **Held by NativeScaler:** everywhere else, as on X11 and Xwayland, and when more frames are generated than the display can show. Turn V-Sync off in
-  the game for this.
-
-With V-Sync on, the game slows down when the output reaches the refresh rate: at 144 Hz and 3X it gets 48 FPS at most. The menu says so.
-
-Parts of the HUD can flicker or smear, only the finished image is known.
-
-For even frames the display needs VRR. Some compositors only turn it on for games: Hyprland with `vrr = 3` needs a window rule with `content = "game"`, which
-native games usually don't set themselves. **Uneven by** several milliseconds in the menu is a sign that VRR is off.
-
 ## Use
 
 1. Set the game's launch options in Steam to `NATIVESCALER=1 %command%`. Games without it aren't affected.
@@ -127,6 +99,17 @@ While the menu is open, the game gets no keyboard, mouse or gamepad input.
 - **Compatibility:** init flags, spoofing and which inputs are used.
 - **Menu:** theme, scale, keys and the FPS overlay.
 
+### Frame generation
+
+1. In **Frame Gen**, set **FG Input** to OptiFG (Upscaler), save the settings and restart the game.
+2. Select what generates the frames under **FG Provider**. FSR FG is built in and does 2X, [other libraries](#plugins-and-other-upscalers) can do up to 6X.
+3. Pick the multiplier under **Frame Gen Settings**. **End** turns frame generation on and off.
+
+It works with every upscaler. For smooth frames use VRR and fullscreen, and set **Latency > FPS Limit** a bit below the display's refresh rate. The
+limit counts generated frames too: 120 with 2X is 60 from the game. With V-Sync on, the game slows down when the output reaches the refresh rate.
+
+Parts of the HUD can flicker or smear.
+
 ### Settings
 
 **Save Settings** writes `NativeScaler.ini` next to the game's executable, or `~/.config/nativescaler/<executable>.ini` when that folder is read-only.
@@ -142,7 +125,7 @@ one works. `auto` means the default.
 | Frame generation with DLSSG's API, built for Linux | `OptiScaler/custom/<name>/dlssg` | `~/.local/lib/nativescaler/custom/<name>/dlssg` |
 
 Upscalers and frame generation can list the Vulkan features they need in a file. See [plugin_sdk](plugin_sdk/README.md) for that and for writing plugins, and
-[plugin_sdk/DLSSG.md](plugin_sdk/DLSSG.md) for writing something that generates frames. NVIDIA's own `libnvidia-ngx-dlssg.so` has not been tried on an NVIDIA GPU.
+[plugin_sdk/DLSSG.md](plugin_sdk/DLSSG.md) for writing something that generates frames.
 
 ### Problems
 
@@ -151,12 +134,11 @@ a bug report together with your GPU, driver and distribution.
 
 ## Known limits
 
-- Input works in games that use SDL2 or SDL3 as a shared library, or have it built in and export its symbols (BeamNG.drive). A built-in SDL
+- Input works in games that use SDL2 or SDL3 as a shared library, or have it built in and export its symbols. A built-in SDL
   without them (Unity), GLFW, X11 or Wayland directly aren't supported, the menu can't be opened there. When a game keeps SDL's functions on the heap, the menu works, but keyboard, mouse and
   gamepad state the game asks for isn't blocked.
 - Games that looked NGX's functions up before they created their Vulkan instance and keep them on the heap aren't covered.
 - Offsets into the input images (`DLSS.Input.*.Subrect.Base`) aren't supported, the log says when a game uses them.
-  Baldur's Gate 3 may with split screen.
 - The FidelityFX API is only taken over from a shared `amd_fidelityfx_*_vk.so`. Function pointers that a program looked up before
   it created its Vulkan instance and keeps on the heap aren't found.
 - With FSR 4 an output size that isn't divisible by 8 is made a few pixels larger and scaled back. Not with display resolution
@@ -164,7 +146,7 @@ a bug report together with your GPU, driver and distribution.
 - No ray reconstruction.
 - Frame generation has no low latency mode yet, and doesn't take over frame generation a game already has. It is off in games that use all queues of
   the GPU, or extensions that need the driver's own swapchain; the menu says so.
-- HDR output has shaders but has not been tested.
+- HDR may not look right yet.
 
 ## Development
 

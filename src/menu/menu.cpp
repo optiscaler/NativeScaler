@@ -283,7 +283,7 @@ std::vector<CompactStatus> GetCompactStatus()
     // As in OptiScaler only while there is a frame generation
     CompactStatus fg { "FG", "Off", ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) };
     if (const auto status = framegen::status(); status.generated > 0)
-        fg = { "FG", StrFmt("Flip Meter %ux", status.generated + 1), StatusOk() };
+        fg = { "FG", StrFmt("%s %ux", framegen::settings().generator.c_str(), status.generated + 1), StatusOk() };
 
     const bool vkSpoofing = config().VulkanSpoofing.value_or_default();
     const bool vkExtSpoofing = config().VulkanExtensionSpoofing.value_or_default();
@@ -1602,7 +1602,7 @@ constexpr MenuBox boxes[] = {
     { "magnifier", "Upscaling", "Magnifier", [](const FrameInfo& info) { if (IsUpscalerActive()) Card<FromStatus<RenderMagnifierSettings>>(info); } },
 
     { "fg_selection", "Frame Gen", "Frame Generation", Card<RenderFrameGenerationSelection> },
-    { "fg_flipmeter", "Frame Gen", "Flip Meter Settings", nullptr, RenderFrameGenerationRuntimeSettings },
+    { "fg_flipmeter", "Frame Gen", "Frame Gen Settings", nullptr, RenderFrameGenerationRuntimeSettings },
     { "fg_nvngx", "Frame Gen", "Nvngx FG replacement", nullptr, RenderFrameGenerationRuntimeSettings },
 
     { "framerate", "Latency", "Framerate", Card<RenderFramerateSettings> },

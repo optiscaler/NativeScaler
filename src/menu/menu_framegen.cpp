@@ -25,14 +25,7 @@ struct MenuOption
 
 constexpr MenuOption inputOptions[] = {
     { "nofg", "None", nullptr },
-    { "upscaler", "OptiFG (Upscaler)", "Upscaler must be enabled\n\nCan be used with any FG Output" },
-};
-constexpr MenuOption outputOptions[] = {
-    { "nofg", "None", nullptr },
-    { "flipmeter", "Flip Meter (WIP)",
-      "Frames of a FG Nvngx Replacement, each shown at its time\n\n"
-      "The compositor holds the frames when it can, otherwise NativeScaler does\n"
-      "Works best with VRR and in fullscreen" },
+    { "upscaler", "OptiFG (Upscaler)", "Upscaler must be enabled\n\nCan be used with any FG Provider" },
 };
 
 bool Is(const std::string& value, const char* name) { return strcasecmp(value.c_str(), name) == 0; }
@@ -80,7 +73,7 @@ void RenderFGStatus(const framegen::Status& status)
         ImGui::TextWrapped("%s", status.problem.c_str());
 }
 
-// Replaces the Active checkbox + MFG combo of FG outputs with a single slider
+// Replaces OptiScaler's Active checkbox + MFG combo with a single slider
 void RenderFGModeSlider(const char* label, int maxInterpolationCount, Option<int>& countConfig)
 {
     auto config = &ns::config();
@@ -124,8 +117,6 @@ void RenderFrameGenerationSelection(const FrameInfo&)
     SectionTitle("Frame Generation");
     ShowTooltip("Which copium do you choose?");
 
-    const bool flipMeter = Is(config->FGOutput.value_or_default(), "flipmeter");
-
     if (ImGui::BeginTable("fgSelection", 1, ImGuiTableFlags_SizingStretchSame))
     {
         ImGui::TableNextColumn();
@@ -136,46 +127,38 @@ void RenderFrameGenerationSelection(const FrameInfo&)
 
         ImGui::TableNextColumn();
 
-        PopulateCombo("FG Output", config->FGOutput, outputOptions);
-        ShowTooltip("The FG that you will actually be using");
+        const auto* selected = framegen::find_generator(config->FGNvngxReplacement.value_or_default());
 
-        if (flipMeter)
+        if (selected == nullptr)
+            selected = &framegen::fallback_generator();
+
+        if (ImGui::BeginCombo("FG Provider", selected->name.c_str()))
         {
-            ImGui::TableNextColumn();
-
-            const auto* selected = framegen::find_generator(config->FGNvngxReplacement.value_or_default());
-
-            if (selected == nullptr)
-                selected = &framegen::fallback_generator();
-
-            if (ImGui::BeginCombo("FG Nvngx Replacement", selected->name.c_str()))
+            for (const auto* entry : framegen::generators())
             {
-                for (const auto* entry : framegen::generators())
-                {
-                    const auto problem = framegen::problem(*entry);
+                const auto problem = framegen::problem(*entry);
 
-                    ImGui::BeginDisabled(!problem.empty());
+                ImGui::BeginDisabled(!problem.empty());
 
-                    if (ImGui::Selectable(entry->name.c_str(), entry == selected))
-                        config->FGNvngxReplacement = entry->name;
+                if (ImGui::Selectable(entry->name.c_str(), entry == selected))
+                    config->FGNvngxReplacement = entry->name;
 
-                    ShowTooltip(problem.empty() ? entry->tooltip.c_str() : problem.c_str());
-                    ImGui::EndDisabled();
-                }
-
-                ImGui::EndCombo();
+                ShowTooltip(problem.empty() ? entry->tooltip.c_str() : problem.c_str());
+                ImGui::EndDisabled();
             }
 
-            ShowTooltip(framegen::active() ? "What backend generates the frames\n\nApplies immediately" : "What backend generates the frames");
+            ImGui::EndCombo();
         }
+
+        ShowTooltip(framegen::active() ? "What generates the frames\n\nWorks best with VRR and in fullscreen\nApplies immediately"
+                                       : "What generates the frames\n\nWorks best with VRR and in fullscreen");
 
         ImGui::EndTable();
     }
 
     const bool upscalerInput = Is(config->FGInput.value_or_default(), "upscaler");
 
-    // Without both there is no frame generation at all, whichever it is
-    if ((upscalerInput && flipMeter) != framegen::active())
+    if (upscalerInput != framegen::active())
     {
         ImGui::Spacing();
         ImGui::TextColored(StatusError(), "Save Settings and restart to apply the changes");
@@ -200,7 +183,7 @@ void RenderFrameGenerationSelection(const FrameInfo&)
     }
 }
 
-static void RenderFlipMeterSettings()
+static void RenderPacingSettings()
 {
     const auto status = framegen::status();
 
@@ -208,7 +191,7 @@ static void RenderFlipMeterSettings()
         return;
 
     auto config = &ns::config();
-    ScopedCard card { "Flip Meter Settings" };
+    ScopedCard card { "Frame Gen Settings" };
 
     const auto* generator = framegen::find_generator(framegen::settings().generator);
     RenderFGModeSlider("Frame Gen##flipmeter", generator != nullptr ? (int) generator->max_generated() : 1,
@@ -270,7 +253,7 @@ static void RenderGeneratorSettings()
 
 void RenderFrameGenerationRuntimeSettings(const FrameInfo&)
 {
-    RenderFlipMeterSettings();
+    RenderPacingSettings();
     RenderGeneratorSettings();
 }
 } // namespace ns::menu

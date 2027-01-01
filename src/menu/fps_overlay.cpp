@@ -542,7 +542,7 @@ void RenderPerformanceOverlay(const Context& ctx)
             const double baseFrameRate = baseFrameTime > 0.0f ? 1000.0 / baseFrameTime : 0.0;
             std::string fgText;
             if (framegen::active())
-                fgText = fg.generated > 0 ? StrFmt("Flip Meter x%u", fg.generated + 1) : "Flip Meter off";
+                fgText = framegen::settings().generator + (fg.generated > 0 ? StrFmt(" x%u", fg.generated + 1) : " off");
 
             summed.baseFrameRate += baseFrameRate;
             summed.frameRate += fgGenerating ? (double) fg.output_fps : baseFrameRate;

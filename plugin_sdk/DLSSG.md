@@ -4,7 +4,7 @@ A library that generates frames for NativeScaler exports the same functions as N
 API on Windows for replacements of `nvngx_dlssg.dll`, so a mod can keep most of its Vulkan code.
 
 Put the library into `OptiScaler/custom/<name>/dlssg/` next to the game's executable, or `~/.local/lib/nativescaler/custom/<name>/dlssg/` for all games.
-It then is in the menu as **FG Nvngx Replacement**. NativeScaler opens it directly, NVIDIA's driver and its signature check aren't involved.
+It then is in the menu under **FG Provider**. NativeScaler opens it directly, NVIDIA's driver and its signature check aren't involved.
 
 Checked with `libnvidia-ngx-dlssg.so.310.9.16`: its code, and calls with an imitated NVIDIA driver. Nobody has looked at its images on an NVIDIA GPU for
 this. What is marked **(NativeScaler)** is a choice made here, NVIDIA's library doesn't say.
