@@ -17,13 +17,15 @@ struct FeatureUser
 };
 // The set an upscaler can't run without. When it can't be enabled, none of the others are
 inline constexpr const char* kBaseSet = "Base";
-inline constexpr const char* kPresentTimingSet = "Present timing"; // of feature_users::framegen
+// Of feature_users::framegen
+inline constexpr const char* kPresentTimingSet = "Present timing";
+inline constexpr const char* kFsrFramegenSet = "FSR FG";
 
 namespace feature_users // what we have ourselves, in the format of custom upscalers
 {
 extern const FeatureUser fsr4;     // fsr4-vk, and custom upscalers that don't say what they need
 extern const FeatureUser fsr31;    // FSR 3.1 and 2, and post_process.cpp
-extern const FeatureUser framegen; // framegen/present_timing.cpp
+extern const FeatureUser framegen; // framegen/present_timing.cpp and fsr_generator.cpp
 extern const FeatureUser textures; // sampler_overrides.cpp
 } // namespace feature_users
 

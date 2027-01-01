@@ -53,11 +53,13 @@ void apply_config()
     s.generator = c.FGNvngxReplacement.value_or_default();
     const auto* found = find_generator(s.generator);
     const auto missing = !found && c.FGNvngxReplacement.has_value() ? s.generator : std::string();
-    if (const auto list = generators(); !found && !list.empty())
-        found = list[0]; // as OptiScaler
-    s.generator = found ? found->name : "";
-    for (size_t i = 0; found && i < found->options.size(); i++)
-        s.options |= option(*found, found->options[i]) ? 1u << i : 0;
+    if (!found)
+        found = &fallback_generator();
+    const auto& entry = *found;
+    s.generator = entry.name;
+    for (size_t i = 0; i < entry.options.size(); i++)
+        s.options |= option(entry, entry.options[i]) ? 1u << i : 0;
+    s.fixed_inputs = entry.fixed_inputs;
     s.skip_reset = c.FGSkipReset.value_or_default();
     std::lock_guard lock(g_mutex);
     g_settings = s;
@@ -321,19 +323,17 @@ std::shared_ptr<Generator> Output::generator(const Target& target)
     return nullptr;
 }
 
-// As OptiScaler: to the one that worked before, and when there is none yet to the first one. Without either it stays as it is. On the
+// As OptiScaler: to the one that worked before, and when there is none yet to the fallback. Without either it stays as it is. On the
 // presenting thread like the menu, so the config can be changed
 bool Output::go_back(const std::string& failed, const std::string& why)
 {
-    const auto list = generators();
-    if (list.empty())
-        return false;
-    const auto& first = *list[0];
+    const auto& last = fallback_generator();
     const bool back = !m_working_name.empty() && m_working_name != failed;
-    const bool fallback = m_working_name.empty() && failed != first.name && first.problem(m_device).empty();
+    const bool fallback = m_working_name.empty() && failed != last.name && last.problem(m_device).empty();
     if (settings().generator != failed || (!back && !fallback))
         return false;
     auto& option = config().FGNvngxReplacement;
+    const bool chosen = option.has_value(); // not the default, which needs files that not everyone has
     std::string text;
     if (back)
     {
@@ -342,11 +342,12 @@ bool Output::go_back(const std::string& failed, const std::string& why)
     }
     else
     {
-        text = failed + " is not available.\n" + why + "\nFalling back to " + first.name + ".";
-        option.set_volatile_value(first.name);
+        text = failed + " is not available.\n" + why + "\nFalling back to " + last.name + ".";
+        option.set_volatile_value(last.name);
     }
-    LOG_WARN("framegen: %s takes over", back ? m_working_name.c_str() : first.name.c_str());
-    notifications::insert(notifications::Type::Warning, 20000, text);
+    LOG_WARN("framegen: %s takes over", back ? m_working_name.c_str() : last.name.c_str());
+    if (back || chosen)
+        notifications::insert(notifications::Type::Warning, 20000, text);
     apply_config();
     return true;
 }

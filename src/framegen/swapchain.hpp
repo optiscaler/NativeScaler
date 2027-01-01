@@ -122,6 +122,7 @@ class Swapchain
     std::vector<VkFormat> m_view_formats;
     VkFormat m_format; // of the images we work with
     bool m_can_generate = false;
+    VkExtent2D m_max_render {}; // for Target::inputs
 
     std::vector<Proxy> m_proxies;
     std::array<Packet, kPackets> m_packets;

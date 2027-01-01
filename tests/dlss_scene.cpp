@@ -109,6 +109,9 @@ void shade(float x, float y, float rgb[3])
     rgb[0] = spokes ? 0.8f : 0.15f;
     rgb[1] = rings ? 0.9f : 0.3f;
     rgb[2] = lines ? 1.0f : 0.2f;
+    if (options.dark)
+        for (int c = 0; c < 3; c++)
+            rgb[c] *= 0.3f;
 }
 
 uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags flags)

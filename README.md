@@ -5,7 +5,8 @@ its DLSS with FSR 4, FSR 3.1 or another upscaler, can generate frames, and has O
 
 - **Upscalers:** FSR 3.1.6 and FSR 2.3.4 are built in. FSR 4 comes from [fsr4-vk](https://github.com/Astyyyyy/fsr4-vk), and other libraries with
   the FidelityFX API can be added.
-- **Frame generation:** 2X to 6X in games that have none, with libraries that have the API of DLSS Frame Generation.
+- **Frame generation:** in games that have none. 2X with FSR 3.1, which is built in, and up to 6X with other libraries that have the API of DLSS Frame
+  Generation.
 - **Inputs:** DLSS, also in games that only offer it on NVIDIA GPUs, and programs that use the FidelityFX API on Vulkan.
 - **From OptiScaler:** sharpening, output scaling, upscale ratios, FPS overlay and limit, present mode, mipmap bias, anisotropic filtering, GPU
   spoofing, themes and plugins.
@@ -73,11 +74,15 @@ none. Without it, or on a GPU that can't run it, FSR 3.1 is used.
 
 ### Frame generation
 
-**New and hardly tested in games.** It needs [a library](#plugins-and-other-upscalers) that generates the frames. It doesn't matter which upscaler you use.
+**New and hardly tested in games**, FSR 3.1's hasn't been tried in one yet. It doesn't matter which upscaler you use. What generates the frames:
+
+- **FSR FG:** FSR 3.1's, built in. 2X only, runs on every GPU the FSR 3.1 upscaler runs on, and takes over when another one is missing or fails. About 1 ms at 2560x1440 on
+  an RX 9070 XT.
+- [Another library](#plugins-and-other-upscalers), up to 6X.
 
 1. In **Frame Gen**, set **FG Input** to OptiFG (Upscaler) and **FG Output** to Flip Meter. Save the settings and restart the game.
-   The library is selected under **FG Nvngx Replacement**, also while the game runs.
-2. Pick 2X to 6X under **Flip Meter Settings**. The status shows when it is on. **End** turns it on and off.
+   What generates the frames is selected under **FG Nvngx Replacement**, also while the game runs.
+2. Pick 2X, or up to 6X when the library can, under **Flip Meter Settings**. The status shows when it is on. **End** turns it on and off.
 
 Use it with VRR and in fullscreen, and keep the output a bit below the display's refresh rate with **Latency > FPS Limit**. The limit counts generated
 frames too: 120 with 2X is 60 from the game.

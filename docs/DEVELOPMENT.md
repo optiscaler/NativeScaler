@@ -41,6 +41,7 @@ Includes have the path from `src`.
 | `framegen.cpp` | settings, the extra queue, the generator in use, hooks of the swapchain functions |
 | `swapchain.cpp` | the swapchain the game gets: takes its frames, and shows them and the generated ones from threads of its own |
 | `generator.hpp`, `generator.cpp` | the interface of everything that makes frames, and the list of them |
+| `fsr_generator.cpp` | FSR 3.1's, from `third_party/fidelityfx-fsr3`. What takes over when another one fails |
 | `dlssg_generator.cpp` | libraries with the API of `libnvidia-ngx-dlssg.so`, described in `plugin_sdk/DLSSG.md` |
 | `inputs.cpp`, `capture.comp` | copies depth and motion vectors at the upscaler's call, and finds those that belong to a present |
 | `pacer.hpp` | when each frame is to be shown, from flipmeter-linux |
@@ -79,7 +80,7 @@ times of single submits (LatencyFleX 2's `BeforeSubmit`) would need another call
 | `post_process.cpp` | output scaling, sharpening and magnifier shaders between the upscaler and the game's output, from OptiScaler |
 | `gpu_time.cpp` | GPU time of a pass, from OptiScaler |
 | `ffx_provider.cpp` | the FidelityFX API of the providers' libraries and the list of their upscalers, custom ones included |
-| `built_in_fsr.cpp`, `built_in_fsr_upscalers.cpp` | connect FSR 3.1 and 2 of `third_party/fidelityfx-fsr3` to the layer |
+| `built_in_fsr.cpp`, `built_in_fsr_upscalers.cpp` | connect FSR 3.1, its frame generation and FSR 2 of `third_party/fidelityfx-fsr3` to the layer |
 
 **`src/menu`**: menu, overlays and how they are drawn
 
@@ -158,19 +159,21 @@ between FSR 4, 3.1 and 2 while it runs, with `NATIVESCALER_RELOAD=1` and `NATIVE
 ```
 
 Frame generation, with `Enabled=true`, `FGInput=upscaler` and `FGOutput=flipmeter` in `[FrameGen]` and the probe layer
-below. `fg:N` takes the images that the driver gets and looks where the scene is in each of them, `fgshot:PREFIX` saves them.
-`NATIVESCALER_FLIP_METER=cpu` turns `VK_EXT_present_timing` off:
+below. `fg:N` takes the images that the driver gets and looks where the scene is in each of them, `fgshot:PREFIX` saves them. FSR FG, the default, only does
+2X. `cut:0` changes the picture from one frame to the next, which it has to notice by itself. `NATIVESCALER_FLIP_METER=cpu` turns `VK_EXT_present_timing` off:
 
 ```sh
     VK_ADD_LAYER_PATH=$PWD/build/test_layers VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation:VK_LAYER_NATIVESCALER_probe \
-        build/testapp_lazy --dlss --size=1280x720 scene:12,5 wait:12 fg:2
+        build/testapp_lazy --dlss --size=1280x720 scene:12,5 wait:25 fg:2 cut:0
 ```
 
 The log says at the end how even the frames were on the display. Only a visible window gets those times. Hyprland can have one without a monitor: start
 another one inside of it with `HYPRLAND_NO_SD_VARS=1`, `hyprctl -i ... output create headless` and disable its first output.
 `--present-wait` is for games with `VK_KHR_present_wait`. `build/testpacer` needs no GPU.
 
-`OptiDllPath=.../build/test_opti` in `[Libraries]` and `FGNvngxReplacement=Fake` select a library with DLSSG's API that
+Nothing at all may show up in the validation layer with it, also with `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true`.
+
+With a library that has DLSSG's API instead: `OptiDllPath=.../build/test_opti` in `[Libraries]` and `FGNvngxReplacement=Fake`. It can do up to 6X and
 prints `FAIL` for everything in the calls that isn't as `plugin_sdk/DLSSG.md` says. `FAKE_DLSSG=no-create` and others make it fail, see `tests/fake_dlssg.cpp`.
 Copies of it under other names, each with an `options.txt`, are for switching with `set:FrameGen.FGNvngxReplacement=NAME`:
 

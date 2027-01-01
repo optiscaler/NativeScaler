@@ -145,10 +145,10 @@ void RenderFrameGenerationSelection(const FrameInfo&)
 
             const auto* selected = framegen::find_generator(config->FGNvngxReplacement.value_or_default());
 
-            if (const auto list = framegen::generators(); selected == nullptr && !list.empty())
-                selected = list[0];
+            if (selected == nullptr)
+                selected = &framegen::fallback_generator();
 
-            if (ImGui::BeginCombo("FG Nvngx Replacement", selected != nullptr ? selected->name.c_str() : "None"))
+            if (ImGui::BeginCombo("FG Nvngx Replacement", selected->name.c_str()))
             {
                 for (const auto* entry : framegen::generators())
                 {

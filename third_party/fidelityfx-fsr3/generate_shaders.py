@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compiles the HLSL of FSR 3.1 and FSR 2 to SPIR-V and writes the permutation headers ffx_*_shaderblobs.cpp include.
+"""Compiles the HLSL of FSR 3.1, its frame generation and FSR 2 to SPIR-V and writes the permutation headers ffx_*_shaderblobs.cpp include.
 
 Stands in for AMD's FidelityFX_SC, which only runs on Windows. Needs dxc with SPIR-V support, for example from
 https://github.com/microsoft/DirectXShaderCompiler/releases. Only needed after changing a shader, the headers are in the
@@ -21,7 +21,8 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
-SHADERS = ROOT / "upscalers/fsr3/internal/shaders"
+FOLDERS = {"fsr3upscaler": ROOT / "upscalers/fsr3", "fsr2": ROOT / "upscalers/fsr3",
+           "frameinterpolation": ROOT / "framegeneration/fsr3", "opticalflow": ROOT / "framegeneration/fsr3"}
 
 # By the name in the shaders' files. The second list are the passes ffx_*_shaderblobs.cpp has 16 bit versions of
 PASSES = {
@@ -31,21 +32,39 @@ PASSES = {
     "fsr2": (["accumulate", "autogen_reactive", "compute_luminance_pyramid", "depth_clip", "lock", "rcas",
               "reconstruct_previous_depth", "tcr_autogen"],
              ["accumulate", "autogen_reactive", "tcr_autogen"]), # the others would be the same as without
+    "frameinterpolation": (["reconstruct_and_dilate", "setup", "reconstruct_previous_depth", "game_motion_vector_field",
+                            "compute_game_vector_field_inpainting_pyramid", "optical_flow_vector_field", "disocclusion_mask", "",
+                            "compute_inpainting_pyramid", "inpainting", "debug_view"], []),
+    "opticalflow": (["prepare_luma", "compute_luminance_pyramid", "generate_scd_histogram", "compute_scd_divergence",
+                     "compute_optical_flow_advanced_v5", "filter_optical_flow_v5", "scale_optical_flow_advanced_v5"], []),
 }
 
+
+def file_name(effect, name):
+    """ffx_<effect>_<name>_pass, but the version goes to the end"""
+    base, version = (name[:-3], "_v5") if name.endswith("_v5") else (name, "")
+    return "_".join(filter(None, ["ffx", effect, base, "pass"])) + version
+
+
 # In the order of Fs3UpscalerShaderPermutationOptions and Fs2ShaderPermutationOptions, after FFX_<name>_
-OPTIONS = ["OPTION_REPROJECT_USE_LANCZOS_TYPE", "OPTION_HDR_COLOR_INPUT", "OPTION_LOW_RESOLUTION_MOTION_VECTORS",
-           "OPTION_JITTERED_MOTION_VECTORS", "OPTION_INVERTED_DEPTH", "OPTION_APPLY_SHARPENING"]
+UPSCALER_OPTIONS = ["OPTION_REPROJECT_USE_LANCZOS_TYPE", "OPTION_HDR_COLOR_INPUT", "OPTION_LOW_RESOLUTION_MOTION_VECTORS",
+                    "OPTION_JITTERED_MOTION_VECTORS", "OPTION_INVERTED_DEPTH", "OPTION_APPLY_SHARPENING"]
+OPTIONS = {"fsr3upscaler": UPSCALER_OPTIONS, "fsr2": UPSCALER_OPTIONS,
+           # AMD's build files call the second one JITTER_, which no shader knows
+           "frameinterpolation": ["OPTION_LOW_RES_MOTION_VECTORS", "OPTION_JITTERED_MOTION_VECTORS", "OPTION_INVERTED_DEPTH"],
+           "opticalflow": ["OPTION_HDR_COLOR_INPUT"]}
 
 # From CMakeCompileFSR3UpscalerShaders.txt and CMakeCompileFSR2Shaders.txt of SDK 1.1.4, the newer ones come without their
-# build files. Both have the same
+# build files. All have the same, the optical flow uses none of them
 EFFECT_DEFINES = ["OPTION_UPSAMPLE_SAMPLERS_USE_DATA_HALF=0", "OPTION_ACCUMULATE_SAMPLERS_USE_DATA_HALF=0",
                   "OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1", "OPTION_POSTPROCESSLOCKSTATUS_SAMPLERS_USE_DATA_HALF=0",
                   "OPTION_UPSAMPLE_USE_LANCZOS_TYPE=2"]
 DEFINES = ["FFX_GPU=1", "FFX_HLSL=1", "FFX_HLSL_SM=62",
            # Quad operations in a compute shader make dxc require computeDerivativeGroupLinear from the device. Shared memory
            # does the same for the two pyramid passes
-           "FFX_SPD_NO_WAVE_OPERATIONS=1"]
+           "FFX_SPD_NO_WAVE_OPERATIONS=1",
+           # Ours, see ffx_opticalflow_compute_optical_flow_v5.h
+           "FFX_OPTICALFLOW_NO_WAVE_OPERATIONS=1"]
 
 # SAMPLER_BINDING_SHIFT in ffx_vk.cpp has to be the first one. The others only have to be apart
 ARGUMENTS = ["-spirv", "-fspv-target-env=vulkan1.1", "-fspv-use-unknown-image-format", "-fvk-use-dx-layout",
@@ -81,7 +100,7 @@ def reflect(words):
         elif op == 59:  # OpVariable
             variables.append((args[0], args[1], args[2]))
 
-    bound = {"constantBuffer": [], "srvTexture": [], "uavTexture": [], "sampler": []}
+    bound = {"constantBuffer": [], "srvTexture": [], "uavTexture": [], "srvBuffer": [], "uavBuffer": [], "sampler": []}
     for pointer, variable, storage in variables:
         if 33 not in decorations.get(variable, {}):  # Binding
             continue
@@ -94,6 +113,8 @@ def reflect(words):
             kind = "uavTexture" if args[5] == 2 else "srvTexture"  # Sampled
         elif op == 26:
             kind = "sampler"
+        elif op == 30 and names[variable].startswith(("r_", "rw_")):  # a structured buffer, AMD's shaders name them like this
+            kind = "uavBuffer" if names[variable].startswith("rw_") else "srvBuffer"
         elif op == 30 and storage == 2:  # Uniform
             kind = "constantBuffer"
         else:
@@ -117,11 +138,11 @@ def prefixed(effect, names):
 
 def compile_shader(dxc, effect, name, options, half):
     defines = DEFINES + prefixed(effect, EFFECT_DEFINES) + ["FFX_HALF=%d" % half]
-    defines += ["%s=%d" % (o, v) for o, v in zip(prefixed(effect, OPTIONS), options)]
+    defines += ["%s=%d" % (o, v) for o, v in zip(prefixed(effect, OPTIONS[effect]), options)]
     # AMD's shaders include each other relative to these folders, too
     command = [dxc, *ARGUMENTS, *(["-enable-16bit-types"] if half else []), *("-D" + d for d in defines),
-               "-I", str(ROOT / "upscalers/fsr3/include/gpu"), "-I", str(ROOT / "upscalers/fsr3/include/gpu" / effect),
-               str(SHADERS / ("ffx_%s_%s_pass.hlsl" % (effect, name))), "-Fo", "/dev/stdout"]
+               "-I", str(FOLDERS[effect] / "include/gpu"), "-I", str(FOLDERS[effect] / "include/gpu" / effect),
+               str(FOLDERS[effect] / "internal/shaders" / (file_name(effect, name) + ".hlsl")), "-Fo", "/dev/stdout"]
     environment = dict(os.environ)
     environment["LD_LIBRARY_PATH"] = str(pathlib.Path(dxc).resolve().parent.parent / "lib")
     result = subprocess.run(command, capture_output=True, env=environment)
@@ -146,7 +167,7 @@ def write_header(path, effect, name, permutations):
     # The key is the same for all variants of a pass
     base = name.removesuffix("_16bit")
     out += ["#ifndef %s_KEY" % base.upper(), "#define %s_KEY" % base.upper(), "typedef union %s_PermutationKey {" % base,
-            "    struct {", *("        uint32_t %s : 1;" % o for o in prefixed(effect, OPTIONS)), "    };", "    uint32_t index;",
+            "    struct {", *("        uint32_t %s : 1;" % o for o in prefixed(effect, OPTIONS[effect])), "    };", "    uint32_t index;",
             "} %s_PermutationKey;" % base, "", "typedef struct %s_PermutationInfo {" % base, "    uint32_t       blobSize;",
             "    const uint8_t* blobData;", "    const char*    entryName;", *("    uint32_t       %s;" % f for f in fields)]
     for kind in kinds:
@@ -186,24 +207,25 @@ def write_header(path, effect, name, permutations):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dxc", default="dxc")
-    parser.add_argument("--output", type=pathlib.Path, default=ROOT / "upscalers/fsr3/internal/shaders/spirv")
+    parser.add_argument("--output", type=pathlib.Path, help="instead of internal/shaders/spirv of each effect")
+    parser.add_argument("--effects", nargs="+", choices=PASSES, default=list(PASSES))
     parser.add_argument("--spv", type=pathlib.Path, help="also write the modules here, for spirv-val and spirv-dis")
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
     arguments = parser.parse_args()
-    arguments.output.mkdir(parents=True, exist_ok=True)
-
     # The first option is the lowest bit of the key
-    keys = [tuple(reversed(k)) for k in itertools.product((0, 1), repeat=len(OPTIONS))]
-    variants = [(effect, p, half) for effect, passes in PASSES.items() for half in (0, 1) for p in passes[half]]
+    keys = {e: [tuple(reversed(k)) for k in itertools.product((0, 1), repeat=len(o))] for e, o in OPTIONS.items()}
+    variants = [(effect, p, half) for effect in arguments.effects for half in (0, 1) for p in PASSES[effect][half]]
     capabilities = {0: set(), 1: set()}
     with concurrent.futures.ThreadPoolExecutor(arguments.jobs) as pool:
-        jobs = {v: [pool.submit(compile_shader, arguments.dxc, v[0], v[1], k, v[2]) for k in keys] for v in variants}
+        jobs = {v: [pool.submit(compile_shader, arguments.dxc, v[0], v[1], k, v[2]) for k in keys[v[0]]] for v in variants}
         for (effect, name, half), futures in jobs.items():
             permutations = [f.result() for f in futures]
-            full = "ffx_%s_%s_pass%s" % (effect, name, "_16bit" if half else "")
+            full = file_name(effect, name) + ("_16bit" if half else "")
+            output = arguments.output or FOLDERS[effect] / "internal/shaders/spirv"
+            output.mkdir(parents=True, exist_ok=True)
             for _, (_, used) in permutations:
                 capabilities[half].update(used)
-            count, size = write_header(arguments.output / (full + "_permutations.h"), effect, full, permutations)
+            count, size = write_header(output / (full + "_permutations.h"), effect, full, permutations)
             print("%-55s %2d blobs, %7d bytes" % (full, count, size))
             if arguments.spv:
                 arguments.spv.mkdir(parents=True, exist_ok=True)

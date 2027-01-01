@@ -67,6 +67,10 @@ static VkDeviceContext sVkDeviceContext = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_N
 
 // [NativeScaler] For the descriptor pool. FSR 3.1 has 11 pipelines, with up to 9 textures and 9 images, FSR 2 has 9, with up to 11 and 5
 #define MAX_PIPELINES_PER_CONTEXT         (16)
+
+// [NativeScaler] was FFX_MAX_QUEUED_FRAMES. How often UnregisterResourcesVK runs until the views of the application's images are destroyed.
+// Frame interpolation calls it twice for each frame, so the GPU could still be using them
+#define MAX_QUEUED_VIEWS                  (FFX_MAX_QUEUED_FRAMES * 2)
 #define MAX_DESCRIPTORS_PER_SET           (16)
 
 // Constant buffer allocation callback
@@ -214,7 +218,7 @@ typedef struct BackendContext_VK {
 
         // UAV offsets
         uint32_t              nextStaticResourceView;
-        uint32_t              nextDynamicResourceView[FFX_MAX_QUEUED_FRAMES];
+        uint32_t              nextDynamicResourceView[MAX_QUEUED_VIEWS];
 
         // Bindless descriptors
         uint32_t              bindlessTextureSrvHeapStart;
@@ -282,7 +286,7 @@ FFX_API size_t ffxGetScratchMemorySizeVK(VkPhysicalDevice physicalDevice, size_t
 
     uint32_t extensionPropArraySize = sizeof(VkExtensionProperties) * numExtensions;
     uint32_t gpuJobDescArraySize = FFX_ALIGN_UP(maxContexts * FFX_MAX_GPU_JOBS * sizeof(FfxGpuJobDescription), SCRATCH_ALIGNMENT);
-    uint32_t resourceViewArraySize = FFX_ALIGN_UP(((maxContexts * FFX_MAX_QUEUED_FRAMES * FFX_MAX_RESOURCE_COUNT * 2) + FFX_MAX_BINDLESS_DESCRIPTOR_COUNT) * sizeof(BackendContext_VK::VkResourceView), SCRATCH_ALIGNMENT);
+    uint32_t resourceViewArraySize = FFX_ALIGN_UP(((maxContexts * MAX_QUEUED_VIEWS * FFX_MAX_RESOURCE_COUNT * 2) + FFX_MAX_BINDLESS_DESCRIPTOR_COUNT) * sizeof(BackendContext_VK::VkResourceView), SCRATCH_ALIGNMENT);
     uint32_t stagingRingBufferArraySize = FFX_ALIGN_UP(maxContexts * FFX_CONSTANT_BUFFER_RING_BUFFER_SIZE, SCRATCH_ALIGNMENT);
     uint32_t pipelineArraySize = FFX_ALIGN_UP(maxContexts * FFX_MAX_PASS_COUNT * sizeof(BackendContext_VK::PipelineLayout), SCRATCH_ALIGNMENT);
     uint32_t resourceArraySize = FFX_ALIGN_UP(maxContexts * FFX_MAX_RESOURCE_COUNT * sizeof(BackendContext_VK::Resource), SCRATCH_ALIGNMENT);
@@ -985,7 +989,7 @@ uint32_t getDynamicResourcesStartIndex(uint32_t effectContextId)
 uint32_t getDynamicResourceViewsStartIndex(uint32_t effectContextId, uint32_t frameIndex)
 {
     // dynamic resource views are tracked from the max index
-    return (effectContextId * FFX_MAX_QUEUED_FRAMES * FFX_MAX_RESOURCE_COUNT * 2) + (frameIndex * FFX_MAX_RESOURCE_COUNT * 2) + (FFX_MAX_RESOURCE_COUNT * 2) - 1;
+    return (effectContextId * MAX_QUEUED_VIEWS * FFX_MAX_RESOURCE_COUNT * 2) + (frameIndex * FFX_MAX_RESOURCE_COUNT * 2) + (FFX_MAX_RESOURCE_COUNT * 2) - 1;
 }
 
 void destroyDynamicViews(BackendContext_VK* backendContext, uint32_t effectContextId, uint32_t frameIndex)
@@ -1657,7 +1661,7 @@ FfxErrorCode CreateBackendContextVK(FfxInterface* backendInterface, FfxEffect ef
 
         // Map all of our pointers
         uint32_t gpuJobDescArraySize   = FFX_ALIGN_UP(backendContext->maxEffectContexts * FFX_MAX_GPU_JOBS * sizeof(FfxGpuJobDescription), SCRATCH_ALIGNMENT);
-        uint32_t resourceViewArraySize = FFX_ALIGN_UP(((backendContext->maxEffectContexts * FFX_MAX_QUEUED_FRAMES * FFX_MAX_RESOURCE_COUNT * 2) + FFX_MAX_BINDLESS_DESCRIPTOR_COUNT) * sizeof(BackendContext_VK::VkResourceView), SCRATCH_ALIGNMENT);
+        uint32_t resourceViewArraySize = FFX_ALIGN_UP(((backendContext->maxEffectContexts * MAX_QUEUED_VIEWS * FFX_MAX_RESOURCE_COUNT * 2) + FFX_MAX_BINDLESS_DESCRIPTOR_COUNT) * sizeof(BackendContext_VK::VkResourceView), SCRATCH_ALIGNMENT);
         uint32_t stagingRingBufferArraySize = FFX_ALIGN_UP(backendContext->maxEffectContexts * FFX_CONSTANT_BUFFER_RING_BUFFER_SIZE, SCRATCH_ALIGNMENT);
         uint32_t pipelineArraySize = FFX_ALIGN_UP(backendContext->maxEffectContexts * FFX_MAX_PASS_COUNT * sizeof(BackendContext_VK::PipelineLayout), SCRATCH_ALIGNMENT);
         uint32_t resourceArraySize = FFX_ALIGN_UP(backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * sizeof(BackendContext_VK::Resource), SCRATCH_ALIGNMENT);
@@ -1785,6 +1789,7 @@ FfxErrorCode CreateBackendContextVK(FfxInterface* backendInterface, FfxEffect ef
             { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, maxSets * MAX_DESCRIPTORS_PER_SET },
             { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, maxSets * MAX_DESCRIPTORS_PER_SET },
             { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, maxSets * FFX_MAX_NUM_CONST_BUFFERS },
+            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, maxSets }, // frame interpolation has one
         };
 
         descriptorPoolCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1800,7 +1805,7 @@ FfxErrorCode CreateBackendContextVK(FfxInterface* backendInterface, FfxEffect ef
         }
 
         // set bindless resource view to base
-        backendContext->bindlessBase = (backendContext->maxEffectContexts * FFX_MAX_QUEUED_FRAMES * FFX_MAX_RESOURCE_COUNT * 2);
+        backendContext->bindlessBase = (backendContext->maxEffectContexts * MAX_QUEUED_VIEWS * FFX_MAX_RESOURCE_COUNT * 2);
 
         // allocate dynamic uniform buffer
         {
@@ -1899,8 +1904,8 @@ FfxErrorCode CreateBackendContextVK(FfxInterface* backendInterface, FfxEffect ef
 
             effectContext.nextStaticResource = (i * FFX_MAX_RESOURCE_COUNT) + 1;
             effectContext.nextDynamicResource = getDynamicResourcesStartIndex(i);
-            effectContext.nextStaticResourceView = (i * FFX_MAX_QUEUED_FRAMES * FFX_MAX_RESOURCE_COUNT * 2);
-            for (uint32_t frameIndex = 0; frameIndex < FFX_MAX_QUEUED_FRAMES; ++frameIndex)
+            effectContext.nextStaticResourceView = (i * MAX_QUEUED_VIEWS * FFX_MAX_RESOURCE_COUNT * 2);
+            for (uint32_t frameIndex = 0; frameIndex < MAX_QUEUED_VIEWS; ++frameIndex)
             {
                 effectContext.nextDynamicResourceView[frameIndex] = getDynamicResourceViewsStartIndex(i, frameIndex);
             }
@@ -2276,7 +2281,7 @@ FfxErrorCode DestroyBackendContextVK(FfxInterface* backendInterface, FfxUInt32 e
         }
     }
 
-    for (uint32_t frameIndex = 0; frameIndex < FFX_MAX_QUEUED_FRAMES; ++frameIndex)
+    for (uint32_t frameIndex = 0; frameIndex < MAX_QUEUED_VIEWS; ++frameIndex)
         destroyDynamicViews(backendContext, effectContextId, frameIndex);
 
     // clean up descriptor set layouts
@@ -3135,7 +3140,7 @@ FfxErrorCode UnregisterResourcesVK(FfxInterface* backendInterface, FfxCommandLis
     effectContext.nextDynamicResource = dynamicResourceIndexStart;
 
     // destroy the views of the next frame
-    effectContext.frameIndex = (effectContext.frameIndex + 1) % FFX_MAX_QUEUED_FRAMES;
+    effectContext.frameIndex = (effectContext.frameIndex + 1) % MAX_QUEUED_VIEWS;
     destroyDynamicViews(backendContext, effectContextId, effectContext.frameIndex);
 
     return FFX_OK;

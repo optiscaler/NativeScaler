@@ -253,6 +253,19 @@ Frame generation, `src/framegen/swapchain.cpp`. Works in BeamNG.drive, and in th
   regularly, their queue is limited. The swapchain's clock was `CLOCK_MONOTONIC`, but measure the difference.
 - Frames arrived 0.18 ms after their target on a virtual display with 144 Hz. VRR and a real monitor **(untested)** here, flipmeter-linux measured those.
 
+## FSR 3.1's frame generation without its swapchain
+
+`src/framegen/fsr_generator.cpp`, changes to AMD's source in `third_party/fidelityfx-fsr3/README.md`. Works in the fake game on RADV, a real game and other GPUs are **(untested)**,
+HDR too.
+
+- `FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY` in `ffxConfigure`, then the prepare and the generate dispatch in the same command buffer. It runs on a queue without
+  graphics.
+- Call `ffxConfigure` for every frame, with the same `frameID` as the dispatches and one more than the last: anything else counts as a cut.
+- Depth direction, the size of the motion vectors and the largest render size are fixed when the context is made, so it can only be made when there is a frame
+  (`Target::inputs`).
+- After a cut it writes copies of the current frame for 4 frames and doesn't say so. Showing those makes the frame times uneven, leave them out.
+- It makes one frame in the middle, `numGeneratedFrames` is ignored.
+
 ## Calling a DLSSG library without NVIDIA's driver
 
 `src/framegen/dlssg_generator.cpp`. Mods with the API of `libnvidia-ngx-dlssg.so` are opened directly. What they get is in `plugin_sdk/DLSSG.md`, this is how it was

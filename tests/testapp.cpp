@@ -32,6 +32,8 @@
 //   state:keys=N,pad=N,axis=N,joy=N,joyaxis=N,hat=N    the same, from what SDL tells when asked
 //   fg:N                    frame generation at N times the frame rate: looks at what the driver really gets, every image has to be 1/N of a
 //                           frame after the one before it. Needs scene: with some pixels of motion, and the probe layer
+//   cut:0                   another picture from one frame to the next, which the game doesn't tell: nothing may be generated in between, and it has to
+//                           go on a few frames later. The same needs as fg:
 //   fgshot:PREFIX           saves the images fg: looked at
 //   fps:N                   the frame rate has to be N, 0 only prints it. A hidden window has 15 to 25 at most
 //   mode:N                  the VkPresentModeKHR the driver really got, see latency_checks.hpp
@@ -507,7 +509,20 @@ static void read_pixel(const uint8_t* data, size_t i, uint8_t rgb[3])
     }
     else
         for (int c = 0; c < 3; c++)
-            rgb[c] = data[i * 4 + 2 - c];
+            rgb[c] = data[i * 4 + (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB ? c : 2 - c)];
+}
+
+// Where the scene is in an image the driver got, see scene::position
+static scene::Position position(const checks::Presented& image, double from, double to)
+{
+    std::vector<uint32_t> pixels(size_t(image.width) * image.height);
+    for (size_t i = 0; i < pixels.size(); i++)
+    {
+        uint8_t rgb[3];
+        read_pixel(image.pixels.data(), i, rgb);
+        pixels[i] = uint32_t(rgb[0] << 16 | rgb[1] << 8 | rgb[2]);
+    }
+    return scene::position(pixels.data(), { image.width, image.height }, from, to);
 }
 
 static void write_ppm(const char* path, const uint8_t* data)
@@ -1223,8 +1238,7 @@ int main(int argc, char** argv)
                 for (size_t i = 0; i < captured.size(); i++)
                 {
                     const auto& c = captured[i];
-                    const auto p = scene::position(reinterpret_cast<const uint32_t*>(c.pixels.data()), { c.width, c.height }, i ? last - 0.5 : -12,
-                                                   i ? last + 1.5 : 1);
+                    const auto p = position(c, i ? last - 0.5 : -12, i ? last + 1.5 : 1);
                     const double step = p.frame - last;
                     worst = i ? std::max(worst, std::abs(step - 1.0 / x)) : 0;
                     lowest = std::min(lowest, p.psnr);
@@ -1241,6 +1255,47 @@ int main(int argc, char** argv)
                             list.c_str());
                 failures += !ok;
             }
+        }
+        if (op == "cut" && checks::probe())
+        {
+            const auto* probe = checks::probe();
+            probe->captured.clear();
+            probe->capture = 20;
+            frames(2);
+            scene::options.dark = !scene::options.dark;
+            for (int i = 0; i < 40 && probe->capture > 0; i++)
+                frames(1);
+            // An image between the two pictures fits neither
+            double last = 0, worst = 100;
+            int whole = 0, halves = 0, others = 0;
+            bool after = false;
+            std::string list;
+            for (size_t i = 0; i < probe->captured.size(); i++)
+            {
+                const auto now = position(probe->captured[i], i ? last - 0.5 : -20, i ? last + 1.5 : 1);
+                scene::options.dark = !scene::options.dark;
+                const auto before = position(probe->captured[i], i ? last - 0.5 : -20, i ? last + 1.5 : 1);
+                scene::options.dark = !scene::options.dark;
+                const auto& p = now.psnr > before.psnr ? now : before;
+                const double step = p.frame - last;
+                if (now.psnr > before.psnr && !std::exchange(after, true))
+                    list += " |";
+                if (after && std::abs(step - 1) < 0.15)
+                    whole++;
+                else if (i && std::abs(step - 0.5) < 0.15)
+                    halves += after;
+                else if (i)
+                    others++;
+                worst = std::min(worst, p.psnr);
+                last = p.frame;
+                char text[40];
+                std::snprintf(text, sizeof(text), " %.2f (%.1f dB)", p.frame, p.psnr);
+                list += text;
+            }
+            const bool ok = after && whole && halves && !others && worst > 20;
+            std::printf("%s %d frames without a generated one after the cut, then %d steps of half a frame, %d others, worst %.1f dB:%s\n", ok ? "ok  " : "FAIL", whole,
+                        halves, others, worst, list.c_str());
+            failures += !ok;
         }
         if (op == "fgshot")
             for (size_t i = 0; checks::probe() && i < checks::probe()->captured.size(); i++)

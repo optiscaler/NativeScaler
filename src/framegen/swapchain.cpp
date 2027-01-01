@@ -387,7 +387,16 @@ uint32_t Swapchain::generate(Packet& packet, std::span<const VkSemaphore> waits)
     if (packet.input < 0) // a menu or a loading screen, or the upscaler is off
         return 0;
     auto data = m_output.inputs().data(packet.input);
-    const Target target { m_info.imageExtent, m_format, m_info.imageColorSpace, data.gpu, s.options };
+    Target target { m_info.imageExtent, m_format, m_info.imageColorSpace, data.gpu, s.options, {} };
+    if (s.fixed_inputs)
+    {
+        // When it grows the preset was changed or the resolution is dynamic. Once is enough for the largest there can be
+        const auto& size = data.depth_size;
+        if (size.width > m_max_render.width || size.height > m_max_render.height)
+            m_max_render = m_max_render.width ? VkExtent2D { std::max(size.width, m_info.imageExtent.width), std::max(size.height, m_info.imageExtent.height) }
+                                              : size;
+        target.inputs = { m_max_render, data.depth_inverted, data.jittered_motion, !(data.motion_size == data.depth_size) };
+    }
     packet.generator = m_output.generator(target);
     m_why_none = "the generator isn't ready";
     if (!packet.generator)

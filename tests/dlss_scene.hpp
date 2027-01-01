@@ -28,6 +28,7 @@ struct Options
     float max_render = 1.0f; // the feature and its input images are that much larger than what is rendered, as with dynamic resolution
     bool still = false; // every frame has the input of the first one, which costs no CPU time
     bool depth_edge = false; // the right half of the screen is nearer
+    bool dark = false;       // another picture at the same place, as after a cut. What is measured expects it from then on
 };
 extern Options options;
 

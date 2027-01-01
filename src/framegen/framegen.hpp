@@ -2,7 +2,7 @@
 
 // Frame generation, as OptiScaler's Flip Meter output does it: one swapchain for every generator. The parts are
 //   inputs.hpp      what the game's frames bring along, from the upscaler's calls
-//   generator.hpp   what makes the frames: libraries with DLSSG's API
+//   generator.hpp   what makes the frames: FSR 3.1, and libraries with DLSSG's API
 //   swapchain.hpp   takes the game's presents and shows everything in time
 // and this is what the layer, the upscaler and the menu see of it. FGInput and FGOutput count from when the game starts: without them
 // none of this exists, and the game has the driver's swapchain.
@@ -91,6 +91,7 @@ struct Settings
     uint32_t count = 1; // generated frames
     std::string generator;
     uint32_t options = 0; // of the generator, as in Target
+    bool fixed_inputs = false; // as the generator's entry
     bool skip_reset = false;
     bool operator==(const Settings&) const = default;
 };

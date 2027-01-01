@@ -42,6 +42,15 @@ struct FrameData
     VkPhysicalDevice gpu = VK_NULL_HANDLE; // the handle the game has, for libraries that go through libvulkan
 };
 
+// What doesn't change from frame to frame, or only seldom
+struct FixedInputs
+{
+    VkExtent2D max_render {}; // no depth_size is larger
+    bool depth_inverted = false, jittered_motion = false;
+    bool display_motion = false; // motion_size isn't depth_size
+    bool operator==(const FixedInputs&) const = default;
+};
+
 // What a generator is made for. Another one is made when any of it changes
 struct Target
 {
@@ -50,6 +59,7 @@ struct Target
     VkColorSpaceKHR color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     VkPhysicalDevice gpu = VK_NULL_HANDLE; // as in FrameData
     uint32_t options = 0;                  // bit i: GeneratorEntry::options[i] is on
+    FixedInputs inputs;                    // empty without GeneratorEntry::fixed_inputs
     bool operator==(const Target&) const = default;
 };
 inline bool operator==(const VkExtent2D& a, const VkExtent2D& b) { return a.width == b.width && a.height == b.height; }
@@ -81,10 +91,11 @@ class Generator
     virtual std::string error() const = 0;
 };
 
-struct GeneratorOption // on or off, in the menu and in the ini in the section with the generator's name
+struct GeneratorOption // on or off, in the menu and in the ini
 {
     const char *key, *label, *tooltip;
     bool on; // by default
+    const char* section = nullptr; // another one than the generator's name
 };
 
 struct GeneratorEntry
@@ -97,9 +108,11 @@ struct GeneratorEntry
     std::span<const GeneratorOption> options;
     // May take seconds, it runs on a thread of its own. Null when it fails, with the reason
     std::function<std::unique_ptr<Generator>(std::shared_ptr<DeviceData>, const Target&, std::string& error)> create;
+    bool fixed_inputs = false; // it needs Target::inputs
 };
 // The built-in ones and then the custom ones, never empty. More can come while the game runs, the entries stay for good. From any thread
 std::vector<const GeneratorEntry*> generators();
+const GeneratorEntry& fallback_generator(); // what takes over when another one isn't there or fails
 bool option(const GeneratorEntry& entry, const GeneratorOption& option); // as it is set
 void set_option(const GeneratorEntry& entry, const GeneratorOption& option, bool on);
 const GeneratorEntry* find_generator(const std::string& name); // ignores the case. Null for unknown ones

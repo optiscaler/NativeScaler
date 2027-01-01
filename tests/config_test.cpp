@@ -143,7 +143,7 @@ int main(int argc, char** argv)
          "[FrameGen]\nEnabled=false\nFGInput=upscaler\nFGOutput=FSRFG\nFGNvngxReplacement=Nukems\n[FlipMeter]\nInterpolationCount=9\n"
          "[Menu]\nFGShortcutKey=-1\n",
          [](Config& c) { EXPECT(c.FGInput.value_or_default() == "upscaler" && c.FGFlipMeterInterpolationCount.value_or_default() == 1); },
-         "[FrameGen]\nEnabled=false\nFGInput=upscaler\nFGOutput=FSRFG\nFGNvngxReplacement=auto\n[FlipMeter]\nInterpolationCount=auto\n"
+         "[FrameGen]\nEnabled=false\nFGInput=upscaler\nFGOutput=FSRFG\nFGNvngxReplacement=Nukems\n[FlipMeter]\nInterpolationCount=auto\n"
          "[Menu]\nFGShortcutKey=-1\n");
     test("LightTheme becomes Theme", "[Menu]\nBlur=false\n\n; old\nLightTheme=true\n\n; next\n[CAS]\n",
          [](Config& c) { EXPECT(c.Theme.value_or_default() == ns::MenuTheme::Light); },

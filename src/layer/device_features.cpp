@@ -93,6 +93,10 @@ DeviceExtensions=VK_EXT_present_timing, VK_KHR_present_id2, VK_KHR_calibrated_ti
 Features=VkPhysicalDevicePresentTimingFeaturesEXT::presentTiming
 Features=VkPhysicalDevicePresentTimingFeaturesEXT::presentAtAbsoluteTime
 Features=VkPhysicalDevicePresentId2FeaturesKHR::presentId2
+
+; Besides what the upscaler needs
+[FSR FG]
+Features=VkPhysicalDeviceFeatures::shaderStorageImageReadWithoutFormat
 )") };
 
 const FeatureUser textures { "Textures (built in)", parse_vulkan_requirements(R"(

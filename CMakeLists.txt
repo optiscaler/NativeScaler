@@ -100,6 +100,7 @@ add_library(nativescaler SHARED
     src/framegen/clock.cpp
     src/framegen/dlssg_generator.cpp
     src/framegen/framegen.cpp
+    src/framegen/fsr_generator.cpp
     src/framegen/generator.cpp
     src/framegen/inputs.cpp
     src/framegen/present_timing.cpp
@@ -173,7 +174,7 @@ endif()
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/install/VkLayer_NATIVESCALER.json"
     DESTINATION share/vulkan/implicit_layer.d)
 
-# --- FSR 3.1 and FSR 2, AMD's source with its own names and options. Linked into the layer ---
+# --- FSR 3.1, its frame generation and FSR 2, AMD's source with its own names and options. Linked into the layer ---
 set(FSR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fidelityfx-fsr3")
 add_library(built_in_fsr STATIC
     src/upscalers/built_in_fsr_upscalers.cpp
@@ -184,6 +185,11 @@ add_library(built_in_fsr STATIC
     "${FSR_DIR}/api/internal/ffx_query_fallback.cpp"
     "${FSR_DIR}/backend/vk/ffx_backends_vk.cpp"
     "${FSR_DIR}/backend/vk/ffx_vk.cpp"
+    "${FSR_DIR}/framegeneration/fsr3/internal/ffx_frameinterpolation.cpp"
+    "${FSR_DIR}/framegeneration/fsr3/internal/ffx_frameinterpolation_shaderblobs.cpp"
+    "${FSR_DIR}/framegeneration/fsr3/internal/ffx_opticalflow.cpp"
+    "${FSR_DIR}/framegeneration/fsr3/internal/ffx_opticalflow_shaderblobs.cpp"
+    "${FSR_DIR}/framegeneration/fsr3/internal/ffx_provider_fsr3framegeneration.cpp"
     "${FSR_DIR}/upscalers/fsr3/internal/ffx_fsr2.cpp"
     "${FSR_DIR}/upscalers/fsr3/internal/ffx_fsr2_shaderblobs.cpp"
     "${FSR_DIR}/upscalers/fsr3/internal/ffx_fsr3upscaler.cpp"
@@ -191,7 +197,8 @@ add_library(built_in_fsr STATIC
     "${FSR_DIR}/upscalers/fsr3/internal/ffx_provider_fsr2.cpp"
     "${FSR_DIR}/upscalers/fsr3/internal/ffx_provider_fsr3upscale.cpp")
 target_include_directories(built_in_fsr SYSTEM PRIVATE
-    "${FSR_DIR}" "${FSR_DIR}/upscalers/fsr3/internal/shaders/spirv" "${VULKAN_HEADERS_DIR}")
+    "${FSR_DIR}" "${FSR_DIR}/upscalers/fsr3/internal/shaders/spirv" "${FSR_DIR}/framegeneration/fsr3/internal/shaders/spirv"
+    "${VULKAN_HEADERS_DIR}")
 target_compile_definitions(built_in_fsr PRIVATE FFX_BACKEND_VK FFX_UPSCALER)
 target_compile_options(built_in_fsr PRIVATE
     "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/src/upscalers/built_in_fsr_names.hpp\""

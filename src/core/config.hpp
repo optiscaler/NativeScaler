@@ -129,7 +129,7 @@ struct Config
     Option<bool> FGEnabled { false, SoftDefault };
     Option<std::string> FGInput { "nofg" };   // nofg or upscaler. OptiScaler's others are kept, but do nothing
     Option<std::string> FGOutput { "nofg" };  // nofg or flipmeter
-    Option<std::string> FGNvngxReplacement { "Nukems" }; // the name of a generator, for others the first one is used
+    Option<std::string> FGNvngxReplacement { "FSR FG" }; // the name of a generator, for others the fallback is used
     Option<bool> FGSkipReset { false };
 
     // [FlipMeter]

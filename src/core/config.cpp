@@ -192,8 +192,9 @@ template <typename ConfigType, typename Visitor> void visit_options(ConfigType& 
           "; flipmeter - frames of the FGNvngxReplacement, shown in time by the compositor or NativeScaler\n"
           "; nofg, flipmeter - Default (auto) is nofg", c.FGOutput);
     visit("FrameGen", "FGNvngxReplacement",
-          "What generates the frames: the name of a custom FG with 'dlssg', a library with the API of libnvidia-ngx-dlssg.so\n"
-          "; Default (auto) is the first one there is", c.FGNvngxReplacement);
+          "What generates the frames: FSR FG (FSR 3.1, 2X only)\n"
+          "; Or the name of a custom FG with 'dlssg', a library with the API of libnvidia-ngx-dlssg.so\n"
+          "; Default (auto) is FSR FG", c.FGNvngxReplacement);
     visit("FrameGen", "SkipReset",
           "Ignores Reset signals coming from FG inputs\n; true or false - Default (auto) is false", c.FGSkipReset);
     visit("FlipMeter", "InterpolationCount",
