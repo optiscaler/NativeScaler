@@ -2,11 +2,12 @@
 
 // Frame generation, as OptiScaler's Flip Meter output does it: one swapchain for every generator. The parts are
 //   inputs.hpp      what the game's frames bring along, from the upscaler's calls
-//   generator.hpp   what makes the frames
+//   generator.hpp   what makes the frames: libraries with DLSSG's API
 //   swapchain.hpp   takes the game's presents and shows everything in time
 // and this is what the layer, the upscaler and the menu see of it. FGInput and FGOutput count from when the game starts: without them
 // none of this exists, and the game has the driver's swapchain.
 
+#include "core/config.hpp"
 #include "framegen/generator.hpp"
 #include "framegen/inputs.hpp"
 #include "layer/vk_dispatch.hpp"
@@ -32,6 +33,7 @@ class Swapchain;
 void decide();       // before the first instance is created
 bool active();       // whether this game runs with it
 void apply_config(); // the settings that can change while it runs
+void generators_changed(); // a plugin has registered one, which may be the one in the config. From any thread
 // What replaces the swapchain functions of the next layer, null for others. Only when it is active
 PFN_vkVoidFunction find_hook(const char* name);
 
@@ -81,6 +83,7 @@ void add_shown(uint64_t time); // when a present is to be shown, 0 when nothing 
 uint32_t presents_per_frame(); // of the game, for the FPS limit. 1 without generated frames
 void set_presents_per_frame(uint32_t count);
 void publish(const Status& status); // the swapchain that presented last
+std::string problem(const GeneratorEntry& entry); // as it has it, for the device of the last swapchain. Empty without one
 
 struct Settings
 {
@@ -118,7 +121,9 @@ class Output
     void capture(const CaptureInfo& info);
     // The one for the target. Null while it is being made, or when that failed
     std::shared_ptr<Generator> generator(const Target& target);
-    std::string generator_problem() const;
+    uint64_t generator_number() const { return m_generator_number; } // another one for each
+    std::string generator_problem() const; // of the selected one
+    bool generator_ran(bool worked); // after each generate() that didn't skip. True when another one takes over
     // Images that generators get, see Image. What a generator has seen comes back here and is used again
     bool take_image(OwnedImage& image, VkFormat format, VkExtent2D size, VkImageUsageFlags usage);
     void mark_seen(OwnedImage& image) { image.seen_by = m_generator_number; } // by the one that generator() returned
@@ -138,6 +143,9 @@ class Output
     std::pair<std::unique_lock<std::mutex>, std::unique_lock<std::mutex>> lock_queues();
 
   private:
+    bool go_back(const std::string& failed, const std::string& why); // with m_generator_mutex
+    void report_missing();
+
     DeviceData& m_device;
     std::weak_ptr<DeviceData> m_shared;
     std::vector<uint32_t> m_families;
@@ -154,6 +162,9 @@ class Output
     std::shared_ptr<Generator> m_generator;
     Target m_target;         // that m_generator is for, or the one being made, or the one that failed
     std::string m_name, m_generator_error;
+    bool m_new_error = false;   // not shown yet
+    std::string m_working_name; // the last one that has generated something, and what was in the config for it
+    Option<std::string> m_working_option { "" };
     std::thread m_worker;
     std::atomic<bool> m_starting { false };
     std::atomic<uint64_t> m_generator_number { 1 };

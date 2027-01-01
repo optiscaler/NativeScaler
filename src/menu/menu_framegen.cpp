@@ -146,22 +146,27 @@ void RenderFrameGenerationSelection(const FrameInfo&)
             const auto* selected = framegen::find_generator(config->FGNvngxReplacement.value_or_default());
 
             if (const auto list = framegen::generators(); selected == nullptr && !list.empty())
-                selected = &list[0];
+                selected = list[0];
 
-            if (ImGui::BeginCombo("FG Nvngx Replacement", selected != nullptr ? selected->name : "None"))
+            if (ImGui::BeginCombo("FG Nvngx Replacement", selected != nullptr ? selected->name.c_str() : "None"))
             {
-                for (const auto& entry : framegen::generators())
+                for (const auto* entry : framegen::generators())
                 {
-                    if (ImGui::Selectable(entry.name, &entry == selected))
-                        config->FGNvngxReplacement = std::string(entry.name);
+                    const auto problem = framegen::problem(*entry);
 
-                    ShowTooltip(entry.tooltip);
+                    ImGui::BeginDisabled(!problem.empty());
+
+                    if (ImGui::Selectable(entry->name.c_str(), entry == selected))
+                        config->FGNvngxReplacement = entry->name;
+
+                    ShowTooltip(problem.empty() ? entry->tooltip.c_str() : problem.c_str());
+                    ImGui::EndDisabled();
                 }
 
                 ImGui::EndCombo();
             }
 
-            ShowTooltip("What backend generates the frames");
+            ShowTooltip(framegen::active() ? "What backend generates the frames\n\nApplies immediately" : "What backend generates the frames");
         }
 
         ImGui::EndTable();
@@ -206,7 +211,7 @@ static void RenderFlipMeterSettings()
     ScopedCard card { "Flip Meter Settings" };
 
     const auto* generator = framegen::find_generator(framegen::settings().generator);
-    RenderFGModeSlider("Frame Gen##flipmeter", generator != nullptr ? (int) generator->max_generated : 1,
+    RenderFGModeSlider("Frame Gen##flipmeter", generator != nullptr ? (int) generator->max_generated() : 1,
                        config->FGFlipMeterInterpolationCount);
 
     if (status.generated == 0)
@@ -252,7 +257,7 @@ static void RenderGeneratorSettings()
     if (!ScopedCard::Shows("fg_nvngx") || !framegen::active() || generator == nullptr || generator->options.empty())
         return;
 
-    ScopedCard card { generator->name };
+    ScopedCard card { generator->name.c_str() };
 
     for (const auto& entry : generator->options)
     {

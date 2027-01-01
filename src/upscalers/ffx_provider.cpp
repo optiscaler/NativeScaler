@@ -1,7 +1,7 @@
 #include "upscalers/ffx_provider.hpp"
 #include "core/config.hpp"
+#include "core/custom_providers.hpp"
 #include "core/log.hpp"
-#include "core/plugins.hpp"
 #include "layer/device_features.hpp"
 #include "layer/vk_dispatch.hpp"
 #include "menu/notifications.hpp"
@@ -12,14 +12,11 @@
 #include <cstdlib>
 #include <dlfcn.h>
 #include <filesystem>
-#include <fstream>
 #include <functional>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <strings.h>
 
 namespace ns::ffx
 {
@@ -97,17 +94,21 @@ Loaded resolve(const std::string& path, const std::function<void*(const char*)>&
     return { std::move(p), {} };
 }
 
-Loaded load(const std::filesystem::path& path, void** out_handle = nullptr)
+// Where fsr4-vk logs, also a custom one. By itself that would be next to the library
+void set_fsr4_log()
 {
-    // Where fsr4-vk logs, also a custom one. By itself that would be next to the library
-    static const bool log_set = [] {
+    static const bool set = [] {
         const auto log_path = xdg_dir("XDG_STATE_HOME", ".local/state") / "nativescaler" / "fsr4-vk.log";
         std::error_code ec;
         std::filesystem::create_directories(log_path.parent_path(), ec); // our own log may be off
         return setenv("FSR4_VK_LOG_PATH", log_path.c_str(), 0) == 0;
     }();
-    (void) log_set;
+    (void) set;
+}
 
+Loaded load(const std::filesystem::path& path)
+{
+    set_fsr4_log();
     std::error_code ec;
     if (!std::filesystem::exists(path, ec))
         return fail(path.string() + " not found");
@@ -115,8 +116,6 @@ Loaded load(const std::filesystem::path& path, void** out_handle = nullptr)
     void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!handle)
         return fail(dlerror());
-    if (out_handle)
-        *out_handle = handle;
     return resolve(path.string(), [handle](const char* name) { return dlsym(handle, name); });
 }
 
@@ -150,65 +149,13 @@ std::vector<Upscaler> list(const Provider* provider)
 }
 
 // CUSTOM -----------------------------
-struct NoCase
-{
-    bool operator()(const std::string& a, const std::string& b) const { return strcasecmp(a.c_str(), b.c_str()) < 0; }
-};
-struct Registered
-{
-    void* (*get_proc)(void*, const char*);
-    void* user_data;
-};
 constexpr const char* kLegacyLibrary = "amd_fidelityfx_vk.so"; // FFX SDK 1.x
 
 std::recursive_mutex g_custom_mutex; // a custom library may register another one when it is loaded
-std::map<std::string, Registered, NoCase> g_registered;
-std::map<std::string, std::unique_ptr<Custom>, NoCase> g_customs; // that were asked for, never removed
-
-// The library can have any name. With several in the folder the standard ones go first
-std::filesystem::path library_in(const std::filesystem::path& folder)
-{
-    std::error_code ec;
-    for (const char* name : { kFsr4Library, kLegacyLibrary })
-        if (std::filesystem::exists(folder / name, ec))
-            return folder / name;
-    std::vector<std::filesystem::path> found;
-    for (const auto& entry : std::filesystem::directory_iterator(folder, ec))
-        if (entry.path().extension() == ".so")
-            found.push_back(entry.path());
-    return found.empty() ? std::filesystem::path() : *std::min_element(found.begin(), found.end());
-}
-
-// By name, scanned once. The game's own folder goes before the one for all games
-const std::map<std::string, std::filesystem::path, NoCase>& custom_folders()
-{
-    static const auto folders = [] {
-        std::map<std::string, std::filesystem::path, NoCase> found;
-        std::error_code ec;
-        for (const auto& root : opti_folders())
-            for (const auto& entry : std::filesystem::directory_iterator(root / "custom", ec))
-                if (auto library = library_in(entry.path() / "ffx_vk"); !library.empty())
-                    if (found.try_emplace(entry.path().filename().string(), library).second)
-                        LOG_INFO("ffx: custom upscaler %s in %s", entry.path().filename().c_str(), library.c_str());
-        return found;
-    }();
-    return folders;
-}
+std::map<std::string, std::unique_ptr<Custom>, custom_providers::NoCase> g_customs; // that were asked for, never removed
 } // namespace
 
-std::vector<std::string> custom_names()
-{
-    std::lock_guard lock(g_custom_mutex);
-    std::map<std::string, bool, NoCase> names;
-    for (const auto& [name, registered] : g_registered)
-        names[name] = true;
-    for (const auto& [name, path] : custom_folders())
-        names.try_emplace(name, false);
-    std::vector<std::string> list;
-    for (const auto& [name, plugin] : names)
-        list.push_back(name);
-    return list;
-}
+std::vector<std::string> custom_names() { return custom_providers::names(custom_providers::Kind::FfxVk); }
 
 const Custom* custom(const std::string& name)
 {
@@ -218,20 +165,11 @@ const Custom* custom(const std::string& name)
 
     Loaded loaded;
     std::string written = name;
-    if (const auto plugin = g_registered.find(name); plugin != g_registered.end())
+    set_fsr4_log();
+    if (const auto exports = custom_providers::load(custom_providers::Kind::FfxVk, name))
     {
-        written = plugin->first;
-        const auto [get_proc, user_data] = plugin->second;
-        loaded = resolve(written + " (plugin)", [=](const char* function) { return get_proc(user_data, function); });
-    }
-    else if (const auto folder = custom_folders().find(name); folder != custom_folders().end())
-    {
-        written = folder->first;
-        void* handle = nullptr;
-        loaded = load(folder->second, &handle);
-        // The folder's name is the plugin's name, the libraries mostly have the standard ones
-        if (handle)
-            plugins::init_library(handle, written);
+        written = exports->name;
+        loaded = exports->function ? resolve(exports->path.empty() ? written + " (plugin)" : exports->path.string(), exports->function) : fail(exports->error);
     }
     else
     {
@@ -254,65 +192,9 @@ const Custom* custom(const std::string& name)
     return (g_customs[written] = std::move(entry)).get();
 }
 
-bool register_custom(const std::string& name, void* (*get_proc)(void*, const char*), void* user_data)
+bool custom_without_requirements()
 {
-    if (name.empty() || !get_proc)
-        return false;
-    std::lock_guard lock(g_custom_mutex);
-    if (!g_registered.try_emplace(name, Registered { get_proc, user_data }).second)
-    {
-        LOG_WARN("ffx: custom upscaler %s is already registered", name.c_str());
-        return false;
-    }
-    LOG_INFO("ffx: registered custom upscaler %s", name.c_str());
-    return true;
-}
-
-// By name, read once
-static const std::map<std::string, FeatureUser, NoCase>& requirement_files()
-{
-    static const auto files = [] {
-        constexpr std::uintmax_t kMaxSize = 65536;
-        std::map<std::string, FeatureUser, NoCase> found;
-        for (const auto& [name, library] : custom_folders())
-        {
-            const auto path = library.parent_path() / "vulkan_requirements.ini";
-            std::error_code ec;
-            if (!std::filesystem::exists(path, ec))
-                continue;
-            FeatureUser user { name, {} };
-            std::ifstream in(path, std::ios::binary);
-            if (const auto size = std::filesystem::file_size(path, ec); ec || size > kMaxSize || !in)
-                user.sets.push_back({ .name = kBaseSet, .error = "can't read " + path.string() });
-            else
-                user.sets = parse_vulkan_requirements(std::string { std::istreambuf_iterator<char>(in), {} });
-            LOG_INFO("ffx: %s has %zu sets of Vulkan requirements in %s", name.c_str(), user.sets.size(), path.c_str());
-            for (const auto& set : user.sets)
-                if (!set.error.empty())
-                    LOG_WARN("ffx: %s [%s] can't be used: %s", name.c_str(), set.name.c_str(), set.error.c_str());
-            found.emplace(name, std::move(user));
-        }
-        return found;
-    }();
-    return files;
-}
-
-std::vector<FeatureUser> custom_requirements()
-{
-    std::lock_guard lock(g_custom_mutex);
-    std::vector<FeatureUser> users;
-    for (const auto& [name, user] : requirement_files())
-        if (!g_registered.contains(name)) // a plugin's goes before the folder's
-            users.push_back(user);
-    return users;
-}
-
-bool custom_without_requirements() { return custom_requirements().size() < custom_names().size(); }
-
-bool is_custom_library(const char* path)
-{
-    const auto parent = std::filesystem::path(path ? path : "").parent_path();
-    return parent.filename() == "ffx_vk" && parent.parent_path().parent_path().filename() == "custom";
+    return custom_providers::requirements(custom_providers::Kind::FfxVk).size() < custom_names().size();
 }
 
 bool available(const DeviceData& device)

@@ -1,7 +1,7 @@
 #pragma once
 
 // OptiScaler's plugin API (plugin_sdk/optiscaler_plugin.h) for native libraries. They come from the plugins folder, from
-// custom/<name>/ffx_vk, or are in the process already and call OptiRegisterPlugin (plugin_sdk/nativescaler_plugin.h).
+// custom/<name>/<kind>, or are in the process already and call OptiRegisterPlugin (plugin_sdk/nativescaler_plugin.h).
 
 #include <string>
 #include <vector>

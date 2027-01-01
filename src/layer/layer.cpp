@@ -1,6 +1,7 @@
 // Vulkan layer entry points: the way into the process, and the swapchain and present hooks of the overlay.
 
 #include "core/config.hpp"
+#include "core/custom_providers.hpp"
 #include "core/log.hpp"
 #include "core/plugins.hpp"
 #include "framegen/framegen.hpp"
@@ -38,7 +39,8 @@ namespace
 {
 std::shared_mutex g_mutex;
 std::unordered_map<void*, std::shared_ptr<InstanceData>> g_instances;
-std::unordered_map<void*, std::shared_ptr<DeviceData>> g_devices;
+// Never destroyed: a game can exit without destroying its device, and the libraries we would clean up with are gone before us
+auto& g_devices = *new std::unordered_map<void*, std::shared_ptr<DeviceData>>;
 
 // Dispatchable handles start with the loader's dispatch table pointer, which a device shares with its queues and an
 // instance with its physical devices.
@@ -67,15 +69,22 @@ std::vector<std::vector<FeatureUser>> device_attempts()
 {
     const auto selected = upscaler::selected_custom();
     std::vector<FeatureUser> wanted, others;
-    for (auto& custom : ffx::custom_requirements())
-        (strcasecmp(custom.name.c_str(), selected.c_str()) == 0 ? wanted : others).push_back(std::move(custom));
+    const auto add_customs = [&](custom_providers::Kind kind, const std::string& name) {
+        for (auto& custom : custom_providers::requirements(kind))
+            (strcasecmp(custom.name.c_str(), custom_providers::requirements_user(kind, name).c_str()) == 0 ? wanted : others).push_back(std::move(custom));
+    };
+    add_customs(custom_providers::Kind::FfxVk, selected);
+    if (framegen::active())
+        add_customs(custom_providers::Kind::Dlssg, framegen::settings().generator);
 
     std::vector<FeatureUser> basic { feature_users::fsr31, feature_users::textures };
     if (framegen::active())
         basic.push_back(feature_users::framegen);
     std::vector<FeatureUser> fsr4;
     // Also when nothing has asked for an upscaler yet, a program may load the FidelityFX library later
-    if (ffx::fsr4_provider() || ffx::custom_without_requirements())
+    const bool framegen_without_requirements =
+        framegen::active() && custom_providers::requirements(custom_providers::Kind::Dlssg).size() < custom_providers::names(custom_providers::Kind::Dlssg).size();
+    if (ffx::fsr4_provider() || ffx::custom_without_requirements() || framegen_without_requirements)
         fsr4.push_back(feature_users::fsr4);
 
     std::vector<std::vector<FeatureUser>> attempts;
@@ -116,7 +125,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info, 
 
     // FSR 4 needs Vulkan 1.3 and games often ask for less. The version is only an upper limit for what they may use.
     const bool replaced = config().VulkanUpscaler.value_or_default() != "dlss";
-    auto customs = replaced ? ffx::custom_requirements() : std::vector<FeatureUser>();
+    auto customs = replaced ? custom_providers::requirements(custom_providers::Kind::FfxVk) : std::vector<FeatureUser>();
+    if (replaced && framegen::active())
+        for (auto& user : custom_providers::requirements(custom_providers::Kind::Dlssg))
+            customs.push_back(std::move(user));
     const auto has_surface = [&] {
         return std::any_of(info->ppEnabledExtensionNames, info->ppEnabledExtensionNames + info->enabledExtensionCount,
                            [](const char* name) { return std::strcmp(name, VK_KHR_SURFACE_EXTENSION_NAME) == 0; });
@@ -228,7 +240,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device, co
 
     // Always off with an NVIDIA GPU, unless the config or the program's use of the FidelityFX API says otherwise
     dl::install(); // modules loaded since the instance was created
-    bool created = false, fsr31_ready = false, fsr31_fp16 = false;
+    bool created = false, fsr31_ready = false, fsr31_fp16 = false, buffer_device_address = false, memory_device_address = false;
     std::vector<FeatureSet> feature_sets;
     std::optional<framegen::QueueChoice> queue_choice;
     bool sampler_anisotropy = sampler_overrides::has_anisotropy(*info);
@@ -252,6 +264,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device, co
                 feature_sets = features.sets();
                 fsr31_ready = features.fsr31();
                 fsr31_fp16 = features.fsr31_fp16();
+                buffer_device_address = features.buffer_device_address();
+                memory_device_address = features.memory_device_address();
                 sampler_anisotropy = sampler_overrides::has_anisotropy(features.info());
                 break;
             }
@@ -287,6 +301,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device, co
     data->fsr4_ready = fsr4 && fsr4->missing.empty();
     data->fsr31_ready = fsr31_ready;
     data->fsr31_fp16 = fsr31_fp16;
+    data->buffer_device_address = buffer_device_address;
+    data->memory_device_address = memory_device_address;
     data->sampler_anisotropy = sampler_anisotropy;
     data->fifo_latest_ready = present_mode::has_fifo_latest_ready(*info);
 #define X(name) data->name = reinterpret_cast<PFN_vk##name>(gdpa(*device, "vk" #name));

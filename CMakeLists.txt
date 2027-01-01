@@ -86,6 +86,7 @@ endforeach()
 add_library(nativescaler SHARED
     src/core/config.cpp
     src/core/config_overlay.cpp
+    src/core/custom_providers.cpp
     src/core/log.cpp
     src/core/plugins.cpp
     src/layer/device_features.cpp
@@ -97,6 +98,7 @@ add_library(nativescaler SHARED
     src/layer/spoofing.cpp
     src/layer/vulkan_requirements.cpp
     src/framegen/clock.cpp
+    src/framegen/dlssg_generator.cpp
     src/framegen/framegen.cpp
     src/framegen/generator.cpp
     src/framegen/inputs.cpp
@@ -288,6 +290,18 @@ if(NATIVESCALER_TESTS)
         target_link_libraries(${plugin} PRIVATE ${CMAKE_DL_LIBS})
         set_target_properties(${plugin} PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test_plugins")
     endforeach()
+    # A frame generator with DLSSG's API. Only its functions are visible, and its calls to them stay in the library
+    add_custom_command(OUTPUT "${SHADER_DIR}/fake_dlssg.inc"
+        COMMAND "${GLSLC}" -O -mfmt=num -o "${SHADER_DIR}/fake_dlssg.inc" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_dlssg.comp"
+        DEPENDS tests/fake_dlssg.comp VERBATIM)
+    add_library(fake_dlssg SHARED tests/fake_dlssg.cpp "${SHADER_DIR}/fake_dlssg.inc")
+    target_include_directories(fake_dlssg PRIVATE "${SHADER_DIR}")
+    target_include_directories(fake_dlssg SYSTEM PRIVATE "${VULKAN_HEADERS_DIR}")
+    target_compile_definitions(fake_dlssg PRIVATE VK_NO_PROTOTYPES)
+    target_compile_options(fake_dlssg PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    target_link_options(fake_dlssg PRIVATE -Wl,-Bsymbolic)
+    set_target_properties(fake_dlssg PROPERTIES OUTPUT_NAME nvidia-ngx-dlssg
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test_opti/custom/Fake/dlssg")
     add_library(ns_probe_layer SHARED tests/probe_layer.cpp src/layer/vulkan_requirements.cpp)
     target_include_directories(ns_probe_layer PRIVATE src)
     target_include_directories(ns_probe_layer SYSTEM PRIVATE "${VULKAN_HEADERS_DIR}")

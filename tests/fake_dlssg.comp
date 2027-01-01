@@ -1,0 +1,27 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+// Moves the game's frame back along the motion vectors. Only right where neighbours move alike, as everything in the test scene does
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D backbuffer;
+layout(set = 0, binding = 1) uniform texture2D motion;
+layout(set = 0, binding = 2) uniform texture2D depth;
+layout(set = 0, binding = 3) uniform writeonly image2D result;
+layout(push_constant) uniform Constants
+{
+    vec2 to_uv;        // of the motion vectors, to the whole image
+    float time;        // between the last frame, 0, and this one, 1
+    uvec2 motion_size; // the part in use
+};
+
+void main()
+{
+    const ivec2 size = imageSize(result), pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+    const vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+    const vec2 to_last = texelFetch(motion, ivec2(uv * vec2(motion_size)), 0).xy * to_uv;
+    // Nothing needs the depth, but it has to be readable
+    const float nothing = min(texelFetch(depth, ivec2(0), 0).x, 0.0) * 1e-9;
+    imageStore(result, pixel, textureLod(backbuffer, uv - to_last * (1.0 - time) + nothing, 0));
+}

@@ -405,9 +405,9 @@ uint32_t Swapchain::generate(Packet& packet, std::span<const VkSemaphore> waits)
     m_output.mark_seen(packet.images[kMaxGenerated]);
 
     // What is before this frame has to be the last one it knows
-    data.reset = (data.reset && !s.skip_reset) || m_last_generated + 1 != packet.frame.id || m_last_generator != packet.generator.get();
+    data.reset = (data.reset && !s.skip_reset) || m_last_generated + 1 != packet.frame.id || m_last_generator != m_output.generator_number();
     m_last_generated = packet.frame.id;
-    m_last_generator = packet.generator.get();
+    m_last_generator = m_output.generator_number();
 
     std::vector<Transition> before, after;
     std::vector<Image> outputs;
@@ -442,13 +442,16 @@ uint32_t Swapchain::generate(Packet& packet, std::span<const VkSemaphore> waits)
     transition(m_device, packet.cmd, after);
 
     const auto error = result == Generator::Result::Failed ? packet.generator->error() : std::string();
+    const bool went_back = result != Generator::Result::Skipped && m_output.generator_ran(result == Generator::Result::Generated);
     if (error != m_generate_error)
     {
         m_generate_error = error;
+        m_generate_error_of = s.generator;
         if (!error.empty())
         {
             LOG_ERROR("framegen: %s", error.c_str());
-            notifications::insert(notifications::Type::Error, 10000, "Frame generation failed to run!");
+            if (!went_back)
+                notifications::insert(notifications::Type::Error, 10000, "Frame generation failed to run!");
         }
     }
     m_why_none = result == Generator::Result::Skipped ? "it is the first one or comes after a cut" : "the generator failed";
@@ -575,7 +578,7 @@ void Swapchain::update_status(uint32_t generated)
     s.starting = m_output.generator_starting();
     s.problem = !m_can_generate ? "Frames can't be generated in the format of the game's swapchain, " + std::to_string(int(m_info.imageFormat))
                                 : m_output.generator_problem();
-    if (s.problem.empty())
+    if (s.problem.empty() && m_generate_error_of == settings().generator)
         s.problem = m_generate_error;
     std::lock_guard lock(m_mutex);
     s.timed = m_timed;

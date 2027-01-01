@@ -49,7 +49,7 @@ class Swapchain
     void set_hdr_metadata(const VkHdrMetadataEXT& metadata);
 
   private:
-    static constexpr size_t kPackets = 3; // one that is being recorded, one for the GPU, one that is being shown
+    static constexpr size_t kPackets = 3; // one that is being recorded, one for the GPU, one that is being shown. plugin_sdk/DLSSG.md promises it
     static constexpr size_t kMaxQueued = 2;
     static constexpr size_t kCopies = 16;
 
@@ -133,8 +133,8 @@ class Swapchain
     uint32_t m_without = 0; // frames in a row that nothing was generated for
     const char* m_why_none = ""; // generated for the last frame
     uint64_t m_last_generated = 0; // the last one that went to the generator
-    Generator* m_last_generator = nullptr; // only compared
-    std::string m_generate_error;
+    uint64_t m_last_generator = 0; // its number
+    std::string m_generate_error, m_generate_error_of; // and which generator had it
     std::unique_ptr<GpuTime> m_gpu_time; // from the first generated frame on
     float m_last_gpu_time = 0.0f;
 

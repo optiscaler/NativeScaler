@@ -253,6 +253,25 @@ Frame generation, `src/framegen/swapchain.cpp`. Works in BeamNG.drive, and in th
   regularly, their queue is limited. The swapchain's clock was `CLOCK_MONOTONIC`, but measure the difference.
 - Frames arrived 0.18 ms after their target on a virtual display with 144 Hz. VRR and a real monitor **(untested)** here, flipmeter-linux measured those.
 
+## Calling a DLSSG library without NVIDIA's driver
+
+`src/framegen/dlssg_generator.cpp`. Mods with the API of `libnvidia-ngx-dlssg.so` are opened directly. What they get is in `plugin_sdk/DLSSG.md`, this is how it was
+found out: disassembly of NVIDIA's 310.9.16 and of the driver's `libnvidia-ngx.so.620.85.02`, both of which agree, and calls of the real library on a made-up NVIDIA
+driver.
+
+- The library is in NVIDIA's DLSS SDK since 310.4.0. RTX Remix only has the Windows DLL, its source is still good for how to call it.
+- `Init_Ext` and `Init_Ext2` exist three times with the same names and other arguments: for games, in the driver's library, and in the feature's. NVIDIA's header has the last ones
+  behind `NGX_SNIPPET_BUILD`. `Init` is a stub there that always fails.
+- NVIDIA's library crashes in `Init_Ext2` without NVIDIA's driver, unless `Context.GPU.ArchID` is in the parameters. With it, `CreateFeature1` fails as it should, for the missing
+  `VK_NVX_binary_import`.
+- `MvecScale` is to pixels of the motion vectors' image, whatever the header says: the library divides by the size. Several programs had that wrong first and got
+  frames without motion.
+- Nothing in the API tells the layout of the input images, and NVIDIA's library doesn't care. OptiScaler's `TRANSFER_DST_OPTIMAL` comes from Streamline.
+- `FrameGeneration.Available` comes from the driver, not from the library. `MultiFrameCountMax` is only right after `Init`.
+- `CreateFeature1` wants a command buffer that is being recorded, so it runs in the game's present, and the rest before it on a thread.
+- The import hooks for NGX leave out the libraries in `custom/*/dlssg`: one that links another with the real code would get our DLSS in its place.
+- **(untested)**: NVIDIA's library on an NVIDIA GPU, mods that exist for Windows.
+
 ## Changing the game's samplers
 
 `src/layer/sampler_overrides.cpp`, a hook of `vkCreateSampler`. Tested with `build/testsamplers` only, in a real game **(untested)**.

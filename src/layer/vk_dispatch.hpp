@@ -170,6 +170,8 @@ struct DeviceData
     bool fsr4_ready = false;          // created with everything fsr4-vk needs
     bool fsr31_ready = false;         // the same for FSR 3.1, custom upscalers and post_process.cpp
     bool fsr31_fp16 = false;          // and with 16 bit types, which its faster shaders use
+    bool buffer_device_address = false; // buffers can have an address, by the game or by us
+    bool memory_device_address = false; // and their memory needs a flag for that
     std::vector<FeatureSet> feature_sets; // of everyone, also what couldn't be enabled
     bool fifo_latest_ready = false;   // the game enabled that present mode
     bool sampler_anisotropy = false;  // samplers may use anisotropic filtering, see sampler_overrides.cpp

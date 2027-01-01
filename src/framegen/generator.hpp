@@ -2,13 +2,16 @@
 
 // What makes the frames. The swapchain (swapchain.hpp) is the same for all of them: it takes the game's frame, asks the selected
 // generator for frames before it, and shows them in time. To add one, implement Generator and put it into the list in generator.cpp.
+// Libraries with DLSSG's API get there by themselves, see dlssg_generator.cpp.
 
 #include "layer/vk_dispatch.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace ns::framegen
 {
@@ -58,7 +61,7 @@ struct GenerateInfo
     const FrameData* data = nullptr;
     Image backbuffer;            // the game's newest frame with its HUD, in SHADER_READ_ONLY_OPTIMAL
     std::span<const Image> outputs; // the frames between the last one and this one in their order, in GENERAL
-    // 4 bytes the GPU can set to something else than 0: nothing could be generated, after a cut for example. The frames are then skipped
+    // 4 bytes, 0, that the GPU can change: nothing could be generated, after a cut for example. The frames are then skipped
     VkBuffer skip_flag = VK_NULL_HANDLE;
 };
 
@@ -86,15 +89,17 @@ struct GeneratorOption // on or off, in the menu and in the ini in the section w
 
 struct GeneratorEntry
 {
-    const char* name; // in the menu and FGNvngxReplacement
-    const char* tooltip;
-    std::string (*problem)(const DeviceData&); // why it can't be selected and what to do about it, empty when it can
-    uint32_t max_generated;
+    std::string name; // in the menu and FGNvngxReplacement
+    std::string tooltip;
+    // Why it can't be selected and what to do about it, empty when it can. Asked often, it doesn't load anything
+    std::function<std::string(const DeviceData&)> problem;
+    std::function<uint32_t()> max_generated; // as far as it is known, a library only tells when it runs
     std::span<const GeneratorOption> options;
     // May take seconds, it runs on a thread of its own. Null when it fails, with the reason
-    std::unique_ptr<Generator> (*create)(std::shared_ptr<DeviceData>, const Target&, std::string& error);
+    std::function<std::unique_ptr<Generator>(std::shared_ptr<DeviceData>, const Target&, std::string& error)> create;
 };
-std::span<const GeneratorEntry> generators();
+// The built-in ones and then the custom ones, never empty. More can come while the game runs, the entries stay for good. From any thread
+std::vector<const GeneratorEntry*> generators();
 bool option(const GeneratorEntry& entry, const GeneratorOption& option); // as it is set
 void set_option(const GeneratorEntry& entry, const GeneratorOption& option, bool on);
 const GeneratorEntry* find_generator(const std::string& name); // ignores the case. Null for unknown ones

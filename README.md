@@ -1,10 +1,11 @@
 # NativeScaler
 
 [OptiScaler](https://github.com/optiscaler/OptiScaler) for native Linux games. It is a Vulkan layer that runs inside the game, replaces
-its DLSS with FSR 4, FSR 3.1 or another upscaler, and has OptiScaler's menu. No files of the game are changed.
+its DLSS with FSR 4, FSR 3.1 or another upscaler, can generate frames, and has OptiScaler's menu. No files of the game are changed.
 
 - **Upscalers:** FSR 3.1.6 and FSR 2.3.4 are built in. FSR 4 comes from [fsr4-vk](https://github.com/Astyyyyy/fsr4-vk), and other libraries with
   the FidelityFX API can be added.
+- **Frame generation:** 2X to 6X in games that have none, with libraries that have the API of DLSS Frame Generation.
 - **Inputs:** DLSS, also in games that only offer it on NVIDIA GPUs, and programs that use the FidelityFX API on Vulkan.
 - **From OptiScaler:** sharpening, output scaling, upscale ratios, FPS overlay and limit, present mode, mipmap bias, anisotropic filtering, GPU
   spoofing, themes and plugins.
@@ -70,6 +71,29 @@ When the distribution's Vulkan headers are too old, as in Debian and Ubuntu, CMa
 Build [fsr4-vk](https://github.com/Astyyyyy/fsr4-vk) and put its `amd_fidelityfx_upscaler_vk.so` into `~/.local/lib/nativescaler`, create the folder if there is
 none. Without it, or on a GPU that can't run it, FSR 3.1 is used.
 
+### Frame generation
+
+**New and hardly tested in games.** It needs [a library](#plugins-and-other-upscalers) that generates the frames. It doesn't matter which upscaler you use.
+
+1. In **Frame Gen**, set **FG Input** to OptiFG (Upscaler) and **FG Output** to Flip Meter. Save the settings and restart the game.
+   The library is selected under **FG Nvngx Replacement**, also while the game runs.
+2. Pick 2X to 6X under **Flip Meter Settings**. The status shows when it is on. **End** turns it on and off.
+
+Use it with VRR and in fullscreen, and keep the output a bit below the display's refresh rate with **Latency > FPS Limit**. The limit counts generated
+frames too: 120 with 2X is 60 from the game.
+NativeScaler shows each frame at its time in one of two ways, the menu says which one is used:
+
+- **Held by the compositor:** with `VK_EXT_present_timing`, on Wayland with a recent Mesa and compositor.
+- **Held by NativeScaler:** everywhere else, as on X11 and Xwayland, and when more frames are generated than the display can show. Turn V-Sync off in
+  the game for this.
+
+With V-Sync on, the game slows down when the output reaches the refresh rate: at 144 Hz and 3X it gets 48 FPS at most. The menu says so.
+
+Parts of the HUD can flicker or smear, only the finished image is known.
+
+For even frames the display needs VRR. Some compositors only turn it on for games: Hyprland with `vrr = 3` needs a window rule with `content = "game"`, which
+native games usually don't set themselves. **Uneven by** several milliseconds in the menu is a sign that VRR is off.
+
 ## Use
 
 1. Set the game's launch options in Steam to `NATIVESCALER=1 %command%`. Games without it aren't affected.
@@ -82,6 +106,7 @@ the game's DLSS stays unless `VulkanUpscaler=ffx` is set.
 | Key | |
 |---|---|
 | Insert | menu |
+| End | frame generation on and off |
 | Page Up | FPS overlay |
 | Page Down | next type of the FPS overlay |
 
@@ -91,6 +116,7 @@ While the menu is open, the game gets no keyboard, mouse or gamepad input.
 
 - **Upscaling:** the upscaler, sharpening, upscale ratios and output scaling. The entry marked FFX is `amd_fidelityfx_upscaler_vk.so`, and **FFX
   Upscaler** picks one of those it has. FSR 4 is greyed out when it can't be used, its tooltip says why. When an upscaler fails, FSR 2.3.4 takes over. New ratios apply when the game's upscaler preset is changed.
+- **Frame Gen:** see [Frame generation](#frame-generation).
 - **Textures:** mipmap bias and anisotropic filtering, for samplers the game creates after the change. Some games need a restart.
 - **Latency:** FPS limit and present mode.
 - **Compatibility:** init flags, spoofing and which inputs are used.
@@ -108,8 +134,10 @@ one works. `auto` means the default.
 |---|---|---|
 | OptiScaler plugins, built for Linux | `OptiScaler/plugins` | `~/.local/lib/nativescaler/plugins` |
 | Upscalers with the FidelityFX API | `OptiScaler/custom/<name>/ffx_vk` | `~/.local/lib/nativescaler/custom/<name>/ffx_vk` |
+| Frame generation with DLSSG's API, built for Linux | `OptiScaler/custom/<name>/dlssg` | `~/.local/lib/nativescaler/custom/<name>/dlssg` |
 
-An upscaler can list the Vulkan features it needs in a file. See [plugin_sdk](plugin_sdk/README.md) for that and for writing plugins.
+Upscalers and frame generation can list the Vulkan features they need in a file. See [plugin_sdk](plugin_sdk/README.md) for that and for writing plugins, and
+[plugin_sdk/DLSSG.md](plugin_sdk/DLSSG.md) for writing something that generates frames. NVIDIA's own `libnvidia-ngx-dlssg.so` has not been tried on an NVIDIA GPU.
 
 ### Problems
 
@@ -128,7 +156,9 @@ a bug report together with your GPU, driver and distribution.
   it created its Vulkan instance and keeps on the heap aren't found.
 - With FSR 4 an output size that isn't divisible by 8 is made a few pixels larger and scaled back. Not with display resolution
   motion vectors, the image is off by a pixel or two then.
-- No ray reconstruction and no frame generation.
+- No ray reconstruction.
+- Frame generation has no low latency mode yet, and doesn't take over frame generation a game already has. It is off in games that use all queues of
+  the GPU, or extensions that need the driver's own swapchain; the menu says so.
 - HDR output has shaders but has not been tested.
 
 ## Development

@@ -19,7 +19,10 @@ constexpr Result FailNotInitialized = Fail | 7;
 constexpr Result FailUnableToInitializeFeature = Fail | 11;
 constexpr Result FailUnsupportedParameter = Fail | 14;
 
-constexpr int FeatureSuperSampling = 1;
+inline bool failed(Result result) { return (result & 0xFFF00000) == Fail; }
+
+constexpr int FeatureSuperSampling = 1, FeatureFrameGeneration = 11;
+constexpr int SdkVersion = 0x15;
 
 // DLSS.Feature.Create.Flags
 enum CreateFlags : uint32_t
@@ -31,6 +34,9 @@ enum CreateFlags : uint32_t
     DoSharpening = 1 << 5,
     AutoExposure = 1 << 6,
 };
+
+// DLSSG.*
+using PfnLogCallback = void (*)(const char* message, int level, int feature);
 
 // PerfQualityValue
 enum class Quality : int { Performance, Balanced, Quality, UltraPerformance, UltraQuality, DLAA };
@@ -93,7 +99,7 @@ static_assert(sizeof(ImageViewInfo) == 48 && sizeof(Resource) == 56);
 
 struct Handle
 {
-    uint32_t id;
+    uint32_t id; // the driver's libraries have the feature behind it
 };
 
 struct FeatureDiscoveryInfo // the start of it

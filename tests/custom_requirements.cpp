@@ -1,4 +1,4 @@
-// Custom upscalers with a vulkan_requirements.ini: creates devices as games do and compares what the driver gets. Needs no window, but
+// Custom upscalers and frame generation with a vulkan_requirements.ini: creates devices as games do and compares what the driver gets. Needs no window, but
 // the layer and the probe below it, see docs/DEVELOPMENT.md. Each case runs in a process of its own, the files are only read once.
 
 #include "latency_checks.hpp"
@@ -78,21 +78,26 @@ struct Case
     int attempts = 1; // expected ones
     uint32_t api_version = VK_API_VERSION_1_1;
     std::vector<std::string> instance {};
+    std::vector<std::pair<std::string, std::string>> generators {}; // as upscalers, in the folder for frame generation
+    std::string generator {};                                       // the selected one, frame generation is off without it
 };
 
 static bool run(const Case& c, Chain chain)
 {
     std::filesystem::remove_all(folder / "opti");
-    for (const auto& [name, text] : c.upscalers)
-    {
-        const auto path = folder / "opti/custom" / name / "ffx_vk";
-        std::filesystem::create_directories(path);
-        std::filesystem::copy_file(std::filesystem::read_symlink("/proc/self/exe").parent_path() / "test_plugins/test_plugin.so", path / "upscaler.so");
-        std::ofstream(path / "vulkan_requirements.ini") << text;
-    }
+    for (const auto& [list, kind] : { std::pair(&c.upscalers, "ffx_vk"), std::pair(&c.generators, "dlssg") })
+        for (const auto& [name, text] : *list)
+        {
+            const auto path = folder / "opti/custom" / name / kind;
+            std::filesystem::create_directories(path);
+            std::filesystem::copy_file(std::filesystem::read_symlink("/proc/self/exe").parent_path() / "test_plugins/test_plugin.so", path / "upscaler.so");
+            std::ofstream(path / "vulkan_requirements.ini") << text;
+        }
     const auto config = folder / "NativeScaler.ini";
     std::ofstream(config) << "[Libraries]\nOptiDllPath=" << (folder / "opti").string() << "\nFfxVkSRPath=" << (folder / "none.so").string()
                           << "\n[Upscalers]\nVulkanUpscaler=" << (c.selected.empty() ? "auto" : c.selected) << "\n";
+    if (!c.generator.empty())
+        std::ofstream(config, std::ios::app) << "[FrameGen]\nFGInput=upscaler\nFGOutput=flipmeter\nFGNvngxReplacement=" << c.generator << "\n";
     setenv("NATIVESCALER_CONFIG", config.c_str(), 1);
     setenv("HOME", folder.c_str(), 1); // not the upscalers installed there
     if (c.failing)
@@ -197,6 +202,12 @@ int main()
     test("then without custom ones", { .upscalers = { one, two }, .wanted = { fsr31 }, .unwanted = { timeline, inline_block }, .selected = "Two", .failing = 2, .attempts = 3 });
     test("then as the game wants it", { .upscalers = { one, two }, .unwanted = { timeline, inline_block, fsr31 }, .selected = "Two", .failing = 3, .attempts = 4 });
     test("one that isn't selected", { .upscalers = { one, two }, .wanted = { fsr31 }, .unwanted = { timeline, inline_block }, .failing = 1, .attempts = 2 }, { Chain::Combined });
+
+    // Frame generation, also under the name of an upscaler
+    test("both kinds", { .upscalers = { one }, .wanted = { timeline, inline_block }, .generators = { { "One", two.second } }, .generator = "one" });
+    test("no frame generation", { .upscalers = { one }, .wanted = { timeline }, .unwanted = { inline_block }, .generators = { two } });
+    test("the selected generator goes first", { .wanted = { address }, .unwanted = { address_ext }, .generators = { old_address, new_address }, .generator = "two" });
+    test("and stays longer", { .wanted = { inline_block }, .unwanted = { timeline }, .failing = 1, .attempts = 2, .generators = { one, two }, .generator = "Two" });
 
     test("instance extensions", { .upscalers = { { "One", "[Base]\nInstanceExtensions=VK_KHR_surface,VK_KHR_get_surface_capabilities2\nFeatures=" + timeline + "\n" } },
                                   .wanted = { timeline }, .instance = { "VK_KHR_surface", "VK_KHR_get_surface_capabilities2" } });

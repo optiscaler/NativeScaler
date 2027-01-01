@@ -400,6 +400,10 @@ DeviceFeatures::DeviceFeatures(const InstanceData& instance, VkPhysicalDevice gp
               enabled("VkPhysicalDeviceFeatures::shaderStorageImageWriteWithoutFormat");
     m_fsr31_fp16 = m_fsr31 && enabled("VkPhysicalDeviceFeatures::shaderInt16") &&
                    enabled("VkPhysicalDeviceShaderFloat16Int8Features::shaderFloat16");
+    const auto* address_ext = find_struct<VkPhysicalDeviceBufferDeviceAddressFeaturesEXT>(
+        m_impl->info.pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_EXT);
+    m_memory_device_address = enabled("VkPhysicalDeviceBufferDeviceAddressFeatures::bufferDeviceAddress");
+    m_buffer_device_address = m_memory_device_address || (address_ext && address_ext->bufferDeviceAddress);
     m_impl->finish();
 }
 

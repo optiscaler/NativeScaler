@@ -1,6 +1,7 @@
 // Gets the program's FidelityFX API calls to ffx_input.cpp, through dl_hooks.cpp.
 
 #include "core/config.hpp"
+#include "core/custom_providers.hpp"
 #include "core/log.hpp"
 #include "hooks/dl_hooks.hpp"
 #include "inputs/ffx_input.hpp"
@@ -42,7 +43,7 @@ bool is_ffx_library(const char* path)
     const auto name = dl::file_name(path);
     for (const char* library : kLibraries)
         if (name == library)
-            return !ffx::is_custom_library(path);
+            return !custom_providers::is_library(path);
     return false;
 }
 
@@ -59,7 +60,7 @@ std::vector<uintptr_t> excluded_modules()
     if (const auto* provider = ffx::fsr4_provider())
         excluded.push_back(reinterpret_cast<uintptr_t>(provider->CreateContext));
     dl_iterate_phdr([](dl_phdr_info* info, size_t, void* user) {
-        if (dl::file_name(info->dlpi_name).starts_with("amd_fidelityfx_") || ffx::is_custom_library(info->dlpi_name))
+        if (dl::file_name(info->dlpi_name).starts_with("amd_fidelityfx_") || custom_providers::is_library(info->dlpi_name))
             for (int i = 0; i < info->dlpi_phnum; i++)
                 if (info->dlpi_phdr[i].p_type == PT_LOAD)
                     static_cast<std::vector<uintptr_t>*>(user)->push_back(info->dlpi_addr + info->dlpi_phdr[i].p_vaddr);

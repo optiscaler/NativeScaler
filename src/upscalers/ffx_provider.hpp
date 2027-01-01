@@ -12,7 +12,6 @@
 namespace ns
 {
 struct DeviceData;
-struct FeatureUser;
 }
 
 namespace ns::ffx
@@ -54,8 +53,7 @@ const std::vector<Upscaler>& built_in_upscalers(const DeviceData& device);
 const Upscaler* find(const std::vector<Upscaler>& upscalers, int major); // null when there is none
 
 // CUSTOM -----------------------------
-// As in OptiScaler: a library in custom/<name>/ffx_vk of one of the opti_folders(), or functions a plugin registered.
-// Names ignore the case, and a plugin's goes before a folder's.
+// The ones of custom_providers.hpp
 struct Custom
 {
     Provider provider;
@@ -64,12 +62,7 @@ struct Custom
 };
 std::vector<std::string> custom_names();
 const Custom* custom(const std::string& name); // loads it on the first call, null when there is none with that name
-bool register_custom(const std::string& name, void* (*get_proc)(void* user_data, const char* export_name), void* user_data);
-// What the ones with a vulkan_requirements.ini next to the library need from the device. Never loads them: some hook system
-// functions, and don't clean up when they are unloaded
-std::vector<FeatureUser> custom_requirements();
-bool custom_without_requirements(); // whether there are others, which get what fsr4-vk needs
-bool is_custom_library(const char* path); // or another library in such a folder
+bool custom_without_requirements(); // whether there are some without a vulkan_requirements.ini, which get what fsr4-vk needs
 
 bool available(const DeviceData& device); // whether there is anything the device can run
 

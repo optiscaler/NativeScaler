@@ -5,7 +5,7 @@ namespace ns::framegen
 {
 namespace
 {
-bool allocate(const DeviceData& device, const VkMemoryRequirements& needs, VkMemoryPropertyFlags wanted, VkDeviceMemory& memory)
+bool allocate(const DeviceData& device, const VkMemoryRequirements& needs, VkMemoryPropertyFlags wanted, VkDeviceMemory& memory, bool address = false)
 {
     VkPhysicalDeviceMemoryProperties props;
     device.instance->GetPhysicalDeviceMemoryProperties(device.physical_device, &props);
@@ -14,6 +14,9 @@ bool allocate(const DeviceData& device, const VkMemoryRequirements& needs, VkMem
         if (!(needs.memoryTypeBits >> i & 1) || (props.memoryTypes[i].propertyFlags & wanted) != wanted)
             continue;
         VkMemoryAllocateInfo info { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+        VkMemoryAllocateFlagsInfo flags { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO };
+        flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+        info.pNext = address ? &flags : nullptr;
         info.allocationSize = needs.size;
         info.memoryTypeIndex = i;
         return device.AllocateMemory(device.handle, &info, nullptr, &memory) == VK_SUCCESS;
@@ -91,6 +94,8 @@ bool create_flag(const DeviceData& device, OwnedFlag& flag, std::span<const uint
     VkBufferCreateInfo info { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
     info.size = sizeof(uint32_t);
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    if (device.buffer_device_address) // what NVIDIA's DLSSG writes through
+        info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     share(info, families);
     VkMemoryRequirements needs {};
     void* data = nullptr;
@@ -98,7 +103,8 @@ bool create_flag(const DeviceData& device, OwnedFlag& flag, std::span<const uint
     if (ok)
     {
         device.GetBufferMemoryRequirements(device.handle, flag.buffer, &needs);
-        ok = allocate(device, needs, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, flag.memory) &&
+        ok = allocate(device, needs, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, flag.memory,
+                      device.memory_device_address) &&
              device.BindBufferMemory(device.handle, flag.buffer, flag.memory, 0) == VK_SUCCESS &&
              device.MapMemory(device.handle, flag.memory, 0, VK_WHOLE_SIZE, 0, &data) == VK_SUCCESS;
     }

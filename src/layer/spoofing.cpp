@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <cstdlib>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -365,6 +366,35 @@ PFN_vkVoidFunction find_hook(const char* name)
         if (hook.enabled && std::strcmp(hook.name, name) == 0)
             return hook.function;
     return nullptr;
+}
+
+namespace
+{
+constexpr const char* kDriversDisable = "VK_LOADER_DRIVERS_DISABLE";
+std::mutex g_drivers_mutex;
+int g_drivers = 0; // how many need it at the moment
+bool g_drivers_set = false;
+} // namespace
+
+WithoutNvidiaDriver::WithoutNvidiaDriver(const DeviceData& device)
+{
+    VkPhysicalDeviceProperties props;
+    device.instance->GetPhysicalDeviceProperties(device.physical_device, &props);
+    if (props.vendorID == 0x10DE)
+        return;
+    std::lock_guard lock(g_drivers_mutex);
+    m_counted = true;
+    // Not when somebody has set it, they know why
+    if (g_drivers++ == 0)
+        g_drivers_set = !std::getenv(kDriversDisable) && setenv(kDriversDisable, "*nvidia*", 1) == 0;
+}
+WithoutNvidiaDriver::~WithoutNvidiaDriver()
+{
+    if (!m_counted)
+        return;
+    std::lock_guard lock(g_drivers_mutex);
+    if (--g_drivers == 0 && g_drivers_set)
+        unsetenv(kDriversDisable);
 }
 
 void begin_skip() { t_skip++; }

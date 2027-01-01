@@ -9,6 +9,7 @@ code for them builds for both. A plugin needs only these headers. Three ways to 
 | `plugins` folder | plugins of their own | Export `OptiPluginInit`, put the `.so` into `OptiScaler/plugins` next to the game's executable |
 | `nativescaler_plugin.h` | libraries that are in the process already, another Vulkan layer for example | `OptiRegisterWithNativeScaler("Name", Init)` after `vkCreateInstance` |
 | `custom` folder | upscalers with the FidelityFX API | Put the `.so` into `OptiScaler/custom/<name>/ffx_vk`, it can export `OptiPluginInit` too |
+| | frame generation with DLSSG's API | The same with `OptiScaler/custom/<name>/dlssg`, see [DLSSG.md](DLSSG.md) |
 
 The `OptiScaler` folder can be another one, `OptiDllPath` in `[Libraries]`. `plugins` and `custom` in
 `~/.local/lib/nativescaler` are for all games; with the same name the game's own goes first.
@@ -36,7 +37,7 @@ if (!OptiRegisterWithNativeScaler("MyPlugin", Init))
 - They are loaded in the game's first `vkCreateInstance`. Don't create a Vulkan instance in `OptiPluginInit`, the Vulkan loader may
   hold its lock.
 - An exception in a plugin disables its tab. **A crash isn't caught**, it takes the game with it.
-- `RegisterProvider` only takes `OptiProvider_FfxVk` and returns false for the others. Vulkan upscalers get
+- `RegisterProvider` only takes `OptiProvider_FfxVk` and `OptiProvider_Dlssg`, and returns false for the others. Vulkan upscalers get
   `FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK_V2` as on Windows; when they refuse it, the older type 3 is tried.
 - The device has `shaderStorageImageExtendedFormats`, `shaderStorageImageWriteWithoutFormat`, `shaderInt16` and `shaderFloat16` when the
   GPU does. A custom upscaler in a folder can ask for more, see below. One that doesn't gets what fsr4-vk needs, if that is there.
@@ -46,7 +47,7 @@ if (!OptiRegisterWithNativeScaler("MyPlugin", Init))
 ## Vulkan features for a custom upscaler
 
 The game creates the device long before the upscaler is loaded, so what it needs is in a file next to it,
-`custom/<name>/ffx_vk/vulkan_requirements.ini`. The library is never loaded to find out.
+`custom/<name>/ffx_vk/vulkan_requirements.ini`. In `dlssg` it is the same for frame generation. The library is never loaded to find out.
 
 ```ini
 [Base]

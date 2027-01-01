@@ -1,6 +1,7 @@
 #include "framegen/framegen.hpp"
 #include "core/config.hpp"
 #include "core/log.hpp"
+#include "framegen/dlssg_generator.hpp"
 #include "framegen/swapchain.hpp"
 #include "menu/notifications.hpp"
 
@@ -22,6 +23,10 @@ Status g_status;
 std::vector<float> g_intervals;
 uint64_t g_last_shown = 0;
 std::atomic<uint32_t> g_presents_per_frame { 1 };
+std::atomic<bool> g_generators_changed { false };
+std::string g_missing; // the generator in the config that isn't there
+bool g_missing_reported = true;
+std::weak_ptr<DeviceData> g_device; // of the last swapchain
 
 bool is(const std::string& value, const char* name) { return strcasecmp(value.c_str(), name) == 0; }
 } // namespace
@@ -46,17 +51,24 @@ void apply_config()
     s.enabled = c.FGEnabled.value_or_default();
     s.count = uint32_t(std::clamp(c.FGFlipMeterInterpolationCount.value_or_default(), 1, int(kMaxGenerated)));
     s.generator = c.FGNvngxReplacement.value_or_default();
-    const auto* entry = find_generator(s.generator);
-    if (const auto list = generators(); !entry && !list.empty())
-        entry = &list[0]; // as OptiScaler, which takes the first custom one when the default isn't there
-    if (entry)
-        s.generator = entry->name;
-    for (size_t i = 0; entry && i < entry->options.size(); i++)
-        s.options |= option(*entry, entry->options[i]) ? 1u << i : 0;
+    const auto* found = find_generator(s.generator);
+    const auto missing = !found && c.FGNvngxReplacement.has_value() ? s.generator : std::string();
+    if (const auto list = generators(); !found && !list.empty())
+        found = list[0]; // as OptiScaler
+    s.generator = found ? found->name : "";
+    for (size_t i = 0; found && i < found->options.size(); i++)
+        s.options |= option(*found, found->options[i]) ? 1u << i : 0;
     s.skip_reset = c.FGSkipReset.value_or_default();
     std::lock_guard lock(g_mutex);
     g_settings = s;
+    if (g_missing != missing)
+    {
+        g_missing = missing;
+        g_missing_reported = missing.empty();
+    }
 }
+
+void generators_changed() { g_generators_changed = true; }
 
 Settings settings()
 {
@@ -91,6 +103,14 @@ void publish(const Status& status)
 {
     std::lock_guard lock(g_mutex);
     g_status = status;
+}
+
+std::string problem(const GeneratorEntry& entry)
+{
+    std::unique_lock lock(g_mutex);
+    const auto device = g_device.lock();
+    lock.unlock();
+    return device ? entry.problem(*device) : "";
 }
 
 // DEVICE CREATION -----------------------------
@@ -207,6 +227,8 @@ Output::~Output()
     if (m_worker.joinable())
         m_starting ? m_worker.detach() : m_worker.join();
     m_generator.reset();
+    if (!m_starting)
+        shutdown_dlssg(m_device);
     for (auto& image : m_images)
         destroy_image(m_device, image);
     for (auto& flag : m_flags)
@@ -228,10 +250,33 @@ std::shared_ptr<Generator> Output::generator(const Target& target)
 {
     if (m_starting)
         return nullptr;
-    const auto name = settings().generator;
+    if (g_generators_changed.exchange(false))
+    {
+        apply_config();
+        return nullptr; // the target may have the options of another one, with the next frame it is right
+    }
+    report_missing();
     std::lock_guard lock(m_generator_mutex);
+    if (std::exchange(m_new_error, false))
+    {
+        if (go_back(m_name, m_generator_error))
+        {
+            m_name.clear();
+            return nullptr; // the same
+        }
+        notifications::insert(notifications::Type::Error, 10000, "Frame generation failed to start\n" + m_generator_error);
+    }
+    const auto name = settings().generator;
     if (m_target == target && m_name == name)
         return m_generator; // or null, no new attempt until something changes
+    const auto* entry = find_generator(name);
+    auto problem = entry ? entry->problem(m_device) : std::string("It isn't there");
+    if (!problem.empty() && m_name != name)
+    {
+        LOG_WARN("framegen: %s can't be used: %s", name.c_str(), problem.c_str());
+        if (go_back(name, problem)) // the one before never stopped
+            return m_target == target ? m_generator : nullptr;
+    }
     if (m_worker.joinable())
         m_worker.join();
     m_generator.reset(); // frames that are still on their way keep it
@@ -247,13 +292,9 @@ std::shared_ptr<Generator> Output::generator(const Target& target)
     m_target = target;
     m_name = name;
     m_generator_error.clear();
-    const auto* entry = find_generator(name);
     const auto device = m_shared.lock();
-    if (!entry || !device)
-        return nullptr;
-    if (auto problem = entry->problem(m_device); !problem.empty())
+    if (!problem.empty() || !device)
     {
-        LOG_WARN("framegen: %s can't be used: %s", entry->name, problem.c_str());
         m_generator_error = std::move(problem);
         return nullptr;
     }
@@ -265,21 +306,82 @@ std::shared_ptr<Generator> Output::generator(const Target& target)
         auto made = entry->create(device, target, error);
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
         if (made)
-            LOG_INFO("framegen: %s for %ux%u, format %d, ready after %lld ms", entry->name, target.size.width, target.size.height,
+            LOG_INFO("framegen: %s for %ux%u, format %d, ready after %lld ms", entry->name.c_str(), target.size.width, target.size.height,
                      int(target.format), static_cast<long long>(time));
         else
-        {
-            LOG_ERROR("framegen: %s failed: %s", entry->name, error.c_str());
-            notifications::insert(notifications::Type::Error, 10000, "Frame generation failed to start\n" + error);
-        }
+            LOG_ERROR("framegen: %s failed: %s", entry->name.c_str(), error.c_str());
         {
             std::lock_guard worker_lock(m_generator_mutex);
+            m_new_error = !made;
             m_generator = std::move(made);
             m_generator_error = std::move(error);
         }
         m_starting = false;
     });
     return nullptr;
+}
+
+// As OptiScaler: to the one that worked before, and when there is none yet to the first one. Without either it stays as it is. On the
+// presenting thread like the menu, so the config can be changed
+bool Output::go_back(const std::string& failed, const std::string& why)
+{
+    const auto list = generators();
+    if (list.empty())
+        return false;
+    const auto& first = *list[0];
+    const bool back = !m_working_name.empty() && m_working_name != failed;
+    const bool fallback = m_working_name.empty() && failed != first.name && first.problem(m_device).empty();
+    if (settings().generator != failed || (!back && !fallback))
+        return false;
+    auto& option = config().FGNvngxReplacement;
+    std::string text;
+    if (back)
+    {
+        text = "Can't switch to " + failed + ".\n" + why + "\nStaying on " + m_working_name + ".";
+        option = m_working_option;
+    }
+    else
+    {
+        text = failed + " is not available.\n" + why + "\nFalling back to " + first.name + ".";
+        option.set_volatile_value(first.name);
+    }
+    LOG_WARN("framegen: %s takes over", back ? m_working_name.c_str() : first.name.c_str());
+    notifications::insert(notifications::Type::Warning, 20000, text);
+    apply_config();
+    return true;
+}
+
+void Output::report_missing()
+{
+    std::string missing, used;
+    {
+        std::lock_guard lock(g_mutex);
+        if (std::exchange(g_missing_reported, true))
+            return;
+        missing = g_missing;
+        used = g_settings.generator;
+    }
+    const auto* entry = find_generator(used);
+    const bool works = entry && entry->problem(m_device).empty();
+    LOG_WARN("framegen: %s isn't there, %s", missing.c_str(), works ? ("falling back to " + used).c_str() : "and there is nothing to fall back to");
+    notifications::insert(works ? notifications::Type::Warning : notifications::Type::Error, 20000,
+                          missing + (works ? " is not available.\nFalling back to " + used + "." : " is not available and can't fallback"));
+}
+
+bool Output::generator_ran(bool worked)
+{
+    std::lock_guard lock(m_generator_mutex);
+    if (m_working_name == m_name || !m_generator)
+        return false;
+    if (worked && settings().generator == m_name)
+    {
+        m_working_name = m_name;
+        m_working_option = config().FGNvngxReplacement;
+    }
+    if (worked || !go_back(m_name, m_generator->error()))
+        return false;
+    m_name.clear();
+    return true;
 }
 
 bool Output::take_image(OwnedImage& image, VkFormat format, VkExtent2D size, VkImageUsageFlags usage)
@@ -331,11 +433,15 @@ void Output::give_back(OwnedFlag& flag)
 std::string Output::generator_problem() const
 {
     std::lock_guard lock(m_generator_mutex);
-    return m_generator_error;
+    return m_name == settings().generator ? m_generator_error : "";
 }
 
 bool Output::create_swapchain(const VkSwapchainCreateInfoKHR& info, VkSwapchainKHR& swapchain, VkResult& result)
 {
+    {
+        std::lock_guard lock(g_mutex);
+        g_device = m_shared;
+    }
     const auto problem = !m_problem.empty() ? m_problem : Swapchain::problem(*this, info);
     if (!problem.empty())
     {

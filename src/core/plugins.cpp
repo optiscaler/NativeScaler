@@ -1,9 +1,10 @@
 #include "core/plugins.hpp"
 #include "core/config.hpp"
+#include "core/custom_providers.hpp"
 #include "core/log.hpp"
+#include "framegen/framegen.hpp"
 #include "menu/input/input.hpp"
 #include "menu/menu_widgets.hpp"
-#include "upscalers/ffx_provider.hpp"
 #include "upscalers/upscaler.hpp"
 
 #include <nativescaler_plugin.h>
@@ -533,14 +534,22 @@ bool Api_RegisterProvider(OptiPlugin* plugin, const char* name, OptiProviderKind
     if (plugin == nullptr || name == nullptr)
         return false;
 
-    if (kind != OptiProvider_FfxVk)
+    if (kind != OptiProvider_FfxVk && kind != OptiProvider_Dlssg)
     {
-        LOG_INFO("[%s] Provider %s is of kind %d, only FfxVk is supported", plugin->name.c_str(), name, int(kind));
+        LOG_INFO("[%s] Provider %s is of kind %d, only FfxVk and Dlssg are supported", plugin->name.c_str(), name, int(kind));
         return false;
     }
 
     LOG_INFO("[%s] Registering provider %s", plugin->name.c_str(), name);
-    return ffx::register_custom(name, getProc, userData);
+    const auto ours = kind == OptiProvider_Dlssg ? custom_providers::Kind::Dlssg : custom_providers::Kind::FfxVk;
+
+    if (!custom_providers::register_plugin(ours, name, getProc, userData))
+        return false;
+
+    if (kind == OptiProvider_Dlssg)
+        framegen::generators_changed();
+
+    return true;
 }
 
 const OptiPluginApi _api = {

@@ -38,6 +38,10 @@ extern "C" __attribute__((visibility("default"))) bool OptiPluginInit(const Opti
     if (const char* path = std::getenv("TEST_PLUGIN_FFX"))
         if (void* library = dlopen(path, RTLD_NOW | RTLD_LOCAL))
             api->RegisterProvider(self, "Plugin FSR", OptiProvider_FfxVk, get_proc, library);
+    // $TEST_PLUGIN_DLSSG: one that generates frames
+    if (const char* path = std::getenv("TEST_PLUGIN_DLSSG"))
+        if (void* library = dlopen(path, RTLD_NOW | RTLD_LOCAL))
+            api->RegisterProvider(self, "Plugin FG", OptiProvider_Dlssg, get_proc, library);
     api->RegisterTab(self, "Test", nullptr, draw, nullptr);
     api->RegisterTab(self, "Broken", "throws", draw_broken, nullptr);
 

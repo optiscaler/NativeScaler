@@ -42,11 +42,14 @@ class DeviceFeatures
     const std::vector<FeatureSet>& sets() const;
     bool fsr31() const { return m_fsr31; } // whether FSR 3.1 can run on a device created with info(), also with the game's features
     bool fsr31_fp16() const { return m_fsr31_fp16; }
+    // The same, and whether that is the feature of Vulkan 1.2. The one of VK_EXT_buffer_device_address needs no flag for the memory
+    bool buffer_device_address() const { return m_buffer_device_address; }
+    bool memory_device_address() const { return m_memory_device_address; }
 
   private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;
-    bool m_fsr31 = false, m_fsr31_fp16 = false;
+    bool m_fsr31 = false, m_fsr31_fp16 = false, m_buffer_device_address = false, m_memory_device_address = false;
 };
 
 // INSTANCE -----------------------------

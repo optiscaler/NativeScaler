@@ -22,6 +22,20 @@ void begin_skip();
 void end_skip();
 bool skipping(); // the call comes from such a library, not from the game
 
+// While a library starts or makes something, on a GPU that isn't NVIDIA's: when it creates an instance of its own, the loader opens every driver
+// there is. NVIDIA's runs a program then, and the kernel holds that back until the GPU has nothing to do, which in a game is never
+class WithoutNvidiaDriver
+{
+  public:
+    explicit WithoutNvidiaDriver(const DeviceData& device);
+    ~WithoutNvidiaDriver();
+    WithoutNvidiaDriver(const WithoutNvidiaDriver&) = delete;
+    WithoutNvidiaDriver& operator=(const WithoutNvidiaDriver&) = delete;
+
+  private:
+    bool m_counted = false;
+};
+
 // The game's device creation without the extensions that only exist in our list, and without their feature structs. The game's
 // pNext chain may be in read-only memory, so it is always copied: device_features.cpp enables features in its structs
 class DeviceInfo

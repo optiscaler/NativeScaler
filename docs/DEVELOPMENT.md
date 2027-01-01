@@ -15,6 +15,7 @@ Includes have the path from `src`.
 | File | Role |
 |------|------|
 | `plugins.cpp` | OptiScaler's plugin API: loading, menu tabs, settings |
+| `custom_providers.cpp` | custom upscalers and frame generation: the `custom` folders, those of plugins, and what they need from the device |
 | `config.cpp` | settings, ini loading and saving |
 | `config_overlay.cpp` | settings codes of the FPS overlay, exchangeable with OptiScaler |
 | `log.cpp` | the log file |
@@ -40,12 +41,13 @@ Includes have the path from `src`.
 | `framegen.cpp` | settings, the extra queue, the generator in use, hooks of the swapchain functions |
 | `swapchain.cpp` | the swapchain the game gets: takes its frames, and shows them and the generated ones from threads of its own |
 | `generator.hpp`, `generator.cpp` | the interface of everything that makes frames, and the list of them |
+| `dlssg_generator.cpp` | libraries with the API of `libnvidia-ngx-dlssg.so`, described in `plugin_sdk/DLSSG.md` |
 | `inputs.cpp`, `capture.comp` | copies depth and motion vectors at the upscaler's call, and finds those that belong to a present |
 | `pacer.hpp` | when each frame is to be shown, from flipmeter-linux |
 | `present_timing.cpp` | `VK_EXT_present_timing`: presents that the compositor holds |
 | `resources.cpp`, `clock.cpp` | images and barriers, time and waiting |
 
-To add a generator, implement `Generator` and put it into the list in `generator.cpp`. It gets the game's image, depth and motion vectors and records
+A library with DLSSG's API needs no code here. To add another generator, implement `Generator` and put it into the list in `generator.cpp`. It gets the game's image, depth and motion vectors and records
 all frames into one command buffer. Everything else is the same for all of them: menu, pacing, the swapchain.
 Switches of its own go into `GeneratorEntry::options`, the menu and the ini then have them.
 
@@ -64,7 +66,8 @@ times of single submits (LatencyFleX 2's `BeforeSubmit`) would need another call
 
 | File | Role |
 |------|------|
-| `ngx.cpp` | plays NVIDIA's NGX for the game: parameters, features, the hooked entry points |
+| `ngx.cpp` | plays NVIDIA's NGX for the game: features, the hooked entry points |
+| `ngx_types.hpp`, `ngx_parameters.hpp` | NGX's types and its parameter object, `dlssg_generator.cpp` has use for them too |
 | `ffx_input.cpp` | answers the FidelityFX API for programs that use it |
 | `ffx_hooks.cpp` | brings their calls there: `dlopen`, `dlsym` and imported `ffx*` functions |
 
@@ -75,7 +78,7 @@ times of single submits (LatencyFleX 2's `BeforeSubmit`) would need another call
 | `upscaler.cpp` | runs the FFX provider: contexts, dispatch, GPU time, settings from the menu |
 | `post_process.cpp` | output scaling, sharpening and magnifier shaders between the upscaler and the game's output, from OptiScaler |
 | `gpu_time.cpp` | GPU time of a pass, from OptiScaler |
-| `ffx_provider.cpp` | loads the providers' `.so` files and lists their upscalers, custom ones included |
+| `ffx_provider.cpp` | the FidelityFX API of the providers' libraries and the list of their upscalers, custom ones included |
 | `built_in_fsr.cpp`, `built_in_fsr_upscalers.cpp` | connect FSR 3.1 and 2 of `third_party/fidelityfx-fsr3` to the layer |
 
 **`src/menu`**: menu, overlays and how they are drawn
@@ -115,7 +118,8 @@ times of single submits (LatencyFleX 2's `BeforeSubmit`) would need another call
 | `ngx_stub.cpp`, `fake_ngx_core.cpp`, `ngx_checks.cpp` | imitations of NVIDIA's static SDK and of the driver's library, and checks of NGX |
 | `latency.cpp`, `probe_layer.cpp` | games without a window for the frame limit and present mode, and a layer that sees what the driver gets |
 | `samplers.cpp` | creates samplers and compares what the driver gets with the overrides |
-| `custom_requirements.cpp` | creates devices with custom upscalers that have a `vulkan_requirements.ini`, and compares what the driver gets |
+| `custom_requirements.cpp` | creates devices with custom upscalers and frame generation that have a `vulkan_requirements.ini`, and compares what the driver gets |
+| `fake_dlssg.cpp`, `fake_dlssg.comp` | a library with DLSSG's API that generates frames and checks every call, also an example for writing one |
 | `pacer_test.cpp` | the frame generation's pacer with made up games, without a GPU |
 | `requirements_test.cpp` | reading that file, and the table of Vulkan features, without a GPU |
 | `dlss_scene.cpp`, `fake_ngx.cpp` | its DLSS integration, and an NGX library that always refuses |
@@ -165,6 +169,14 @@ below. `fg:N` takes the images that the driver gets and looks where the scene is
 The log says at the end how even the frames were on the display. Only a visible window gets those times. Hyprland can have one without a monitor: start
 another one inside of it with `HYPRLAND_NO_SD_VARS=1`, `hyprctl -i ... output create headless` and disable its first output.
 `--present-wait` is for games with `VK_KHR_present_wait`. `build/testpacer` needs no GPU.
+
+`OptiDllPath=.../build/test_opti` in `[Libraries]` and `FGNvngxReplacement=Fake` select a library with DLSSG's API that
+prints `FAIL` for everything in the calls that isn't as `plugin_sdk/DLSSG.md` says. `FAKE_DLSSG=no-create` and others make it fail, see `tests/fake_dlssg.cpp`.
+Copies of it under other names, each with an `options.txt`, are for switching with `set:FrameGen.FGNvngxReplacement=NAME`:
+
+```sh
+    FAKE_DLSSG=max=3 build/testapp_lazy --dlss --size=1280x720 scene:12,5 wait:12 fg:2 set:FlipMeter.InterpolationCount=3 wait:10 fg:4
+```
 
 `testapp_static_*` have NGX linked statically, as most games do; with
 `-DNATIVESCALER_NGX_SDK=/path/libnvsdk_ngx.a` there are also `testapp_sdk_*` with NVIDIA's own (not to be distributed):
