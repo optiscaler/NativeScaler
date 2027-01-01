@@ -90,7 +90,7 @@ While the menu is open, the game gets no keyboard, mouse or gamepad input.
 ### Menu
 
 - **Upscaling:** the upscaler, sharpening, upscale ratios and output scaling. The entry marked FFX is `amd_fidelityfx_upscaler_vk.so`, and **FFX
-  Upscaler** picks one of those it has. When an upscaler fails, FSR 2.3.4 takes over. New ratios apply when the game's upscaler preset is changed.
+  Upscaler** picks one of those it has. FSR 4 is greyed out when it can't be used, its tooltip says why. When an upscaler fails, FSR 2.3.4 takes over. New ratios apply when the game's upscaler preset is changed.
 - **Textures:** mipmap bias and anisotropic filtering, for samplers the game creates after the change. Some games need a restart.
 - **Latency:** FPS limit and present mode.
 - **Compatibility:** init flags, spoofing and which inputs are used.

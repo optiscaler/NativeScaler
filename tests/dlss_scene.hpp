@@ -24,6 +24,7 @@ struct Options
     VkFormat output_format = VK_FORMAT_UNDEFINED;
     float mask = -1.0f; // value of a "bias current color" mask, none when negative
     float sharpness = 0.0f;
+    float max_render = 1.0f; // the feature and its input images are that much larger than what is rendered, as with dynamic resolution
     bool depth_edge = false; // the right half of the screen is nearer
 };
 extern Options options;

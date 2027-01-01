@@ -49,6 +49,7 @@
 // still know who calls them), --register-plugin (a menu tab of its own through plugin_sdk/nativescaler_plugin.h).
 // With --dlss: --flags=N (the create flags, see dlss_scene.hpp), --stencil (depth is D32_SFLOAT_S8_UINT),
 // --r11g11b10 (color and output, Baldur's Gate 3 has this and --stencil), --mask=V (a bias mask with that value), --sharpness=V,
+// --max-render=F (the feature is made for F times the size that is rendered, as with dynamic resolution),
 // --output=rgba8|rgba16f|b10g11r11 (only the output), --display-mv (motion vectors in the output size),
 // --no-fsr4 (the device has an extension that rules out FSR 4), --nvidia-only (DLSS only with an NVIDIA GPU that lists the
 // extensions for it, which the device then enables: needs spoofing), --ngx-check and more (the rest of NGX, see ngx_checks.hpp).
@@ -839,6 +840,7 @@ int main(int argc, char** argv)
             scene::options.depth_format = VK_FORMAT_D32_SFLOAT_S8_UINT;
         else if (std::sscanf(argv[arg], "--flags=%i", &scene::options.flags) == 1 ||
                  std::sscanf(argv[arg], "--mask=%f", &scene::options.mask) == 1 ||
+                 std::sscanf(argv[arg], "--max-render=%f", &scene::options.max_render) == 1 ||
                  std::sscanf(argv[arg], "--sharpness=%f", &scene::options.sharpness) == 1)
             continue;
         else if (!std::strcmp(argv[arg], "--output=rgba8"))

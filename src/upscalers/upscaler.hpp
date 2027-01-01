@@ -121,6 +121,7 @@ struct Status
     std::string short_name;                                // FSR, or the name of a custom upscaler
     const std::vector<ffx::Upscaler>* upscalers = nullptr; // where the one that was asked for is from: one of these or a custom one's
     const std::vector<ffx::Upscaler>*library = nullptr, *built_in = nullptr; // that the device can run
+    std::string fsr4_problem;                              // why FSR 4 can't be selected, empty when it can
     size_t selected = 0;                                   // in upscalers
     std::string input;
     VkExtent2D render {}, output {}, display {}; // output is what the upscaler makes, before output scaling

@@ -321,6 +321,21 @@ bool available(const DeviceData& device)
 }
 
 const Provider* fsr4_provider() { return fsr4().provider ? &*fsr4().provider : nullptr; }
+std::string fsr4_problem(const DeviceData& device)
+{
+    std::error_code ec;
+    if (!fsr4_provider())
+    {
+        const auto path = fsr4_path();
+        if (std::filesystem::exists(path, ec))
+            return "It can't be loaded: " + fsr4().error;
+        const auto parent = path.parent_path(); // from the config, unless it is the default
+        return std::string(kFsr4Library) + " is missing. Build it from github.com/Astyyyyy/fsr4-vk\nand put it into " +
+               shown_path(parent == library_folder() ? user_folder() : parent) + "\nThen restart the game.";
+    }
+    const auto* base = device.find_set(feature_users::fsr4.name, kBaseSet);
+    return device.fsr4_ready ? "" : "This GPU or driver can't run it" + (base ? ", missing: " + base->missing : std::string());
+}
 const Provider* built_in_provider() { return &*built_in().provider; }
 const Provider* provider() { return fsr4_provider() ? fsr4_provider() : built_in_provider(); }
 

@@ -122,7 +122,7 @@ and `LogToFile=true` in `[Log]` to get a log: it says whether FSR 4 or 3.1 was u
 The validation layer complains about the cooperative matrices in fsr4-vk's shaders, nothing else may show up. With FSR 3.1
 (`VulkanUpscaler=fsr31` in `[Upscalers]`, or the option `--no-fsr4`) nothing at all may.
 
-Options for what games do differently: `--flags=N`, `--stencil`, `--mask=V`, `--sharpness=V`, see `tests/testapp.cpp`. To switch
+Options for what games do differently: `--flags=N`, `--stencil`, `--mask=V`, `--sharpness=V`, `--max-render=F` (dynamic resolution), see `tests/testapp.cpp`. To switch
 between FSR 4, 3.1 and 2 while it runs, with `NATIVESCALER_RELOAD=1` and `NATIVESCALER_CONFIG`:
 
 ```sh
@@ -140,6 +140,9 @@ between FSR 4, 3.1 and 2 while it runs, with `NATIVESCALER_RELOAD=1` and `NATIVE
 `build/testrequirements` checks the text upscalers list their Vulkan features in, `testrequirements FILE` shows what is read from one.
 `build/testconfig` checks loading and saving, `testconfig resave FILE` loads and saves a file. `build/testspoofing --device` prints what a program
 sees of its GPU, compare it with `NATIVESCALER=0`; `testapp_lazy --dlss --nvidia-only` needs spoofing.
+
+GPU times from these tests are only good for comparing upscalers in the same run: the GPU has little to do and lowers its clocks, by four times and more.
+Run them with `gamemoderun` or something else that raises the clocks, and keep the GPU busy.
 
 The same scene through the FidelityFX API, with `--ffx` in place of `--dlss`. `tests/ffx_consumer.hpp` lists the options for how and
 when the library is loaded; `--eyes` upscales two images in turns (`use:1` stops using the second, `use:2` starts again), `--ffx-generate-mask` tests the generated reactive mask, `--no-present` never presents, `--present-compute` presents from a queue without graphics, `--dl-check` tests that

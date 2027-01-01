@@ -39,6 +39,7 @@ struct Provider
 };
 
 const Provider* fsr4_provider(); // the library, loaded on the first call. Null when there is none or it can't be used
+std::string fsr4_problem(const DeviceData& device); // why library_upscalers() is empty and what to do about it, for the menu
 const Provider* built_in_provider();
 const Provider* provider(); // the library, or ours without it
 

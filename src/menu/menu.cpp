@@ -420,7 +420,8 @@ void TextTag(const char* tag)
 }
 
 // What amd_fidelityfx_upscaler_vk.so has is one entry with its selected version, as in OptiScaler, the rest of it is in the FFX
-// Upscaler combo. Then our own ones, where OptiScaler has FSR 2.2, and the custom ones
+// Upscaler combo. Then our own ones, where OptiScaler has FSR 2.2, and the custom ones. FSR 4 is also there when it can't
+// be used, with the reason
 void RenderUpscalerCombo()
 {
     using upscaler::Choice;
@@ -451,13 +452,17 @@ void RenderUpscalerCombo()
     if (!ImGui::BeginCombo("##UpscalerCombo", preview.c_str(), ImGuiComboFlags_HeightLargest))
         return;
 
-    auto entry = [&](const std::string& name, bool isSelected, const char* value, const char* tag)
+    auto entry = [&](const std::string& name, bool isSelected, const char* value, const char* tag, const std::string& problem = {})
     {
         if (name.empty())
             return;
 
         ScopedID id { value };
+        ImGui::BeginDisabled(!problem.empty());
         const bool clicked = ImGui::Selectable(name.c_str(), isSelected);
+
+        if (!problem.empty())
+            ShowTooltip(problem.c_str());
 
         if (tag != nullptr)
         {
@@ -470,6 +475,8 @@ void RenderUpscalerCombo()
             TextTag(tag);
         }
 
+        ImGui::EndDisabled();
+
         if (clicked && !isSelected)
         {
             config().VulkanUpscaler = value;
@@ -478,7 +485,7 @@ void RenderUpscalerCombo()
         }
     };
 
-    entry(ffx, selected == Choice::Ffx, "ffx", "FFX");
+    entry(ffx.empty() ? "FSR 4" : ffx, selected == Choice::Ffx, "ffx", "FFX", currentFeature.fsr4_problem);
     entry(fsr31, selected == Choice::Fsr31, "fsr31", nullptr);
     entry(fsr2, selected == Choice::Fsr2, "fsr22", nullptr);
 

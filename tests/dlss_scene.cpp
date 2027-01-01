@@ -246,6 +246,11 @@ bool init(const Context& context)
 }
 
 static bool create_images();
+static VkExtent2D max_render()
+{
+    return { std::min(uint32_t(float(render.width) * options.max_render), output.width),
+             std::min(uint32_t(float(render.height) * options.max_render), output.height) };
+}
 
 bool create(VkExtent2D size, int quality)
 {
@@ -265,8 +270,8 @@ bool create(VkExtent2D size, int quality)
         NVSDK_NGX_Parameter_GetUI(params, "OutHeight", &render.height) != Success)
         return false;
 
-    NVSDK_NGX_Parameter_SetUI(params, "Width", render.width);
-    NVSDK_NGX_Parameter_SetUI(params, "Height", render.height);
+    NVSDK_NGX_Parameter_SetUI(params, "Width", max_render().width);
+    NVSDK_NGX_Parameter_SetUI(params, "Height", max_render().height);
     NVSDK_NGX_Parameter_SetUI(params, "OutWidth", output.width);
     NVSDK_NGX_Parameter_SetUI(params, "OutHeight", output.height);
     NVSDK_NGX_Parameter_SetI(params, "PerfQualityValue", quality);
@@ -279,16 +284,17 @@ bool create(VkExtent2D size, int quality)
 static bool create_images()
 {
     const VkImageUsageFlags in = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    color = make_texture(options.color_format, render, in, VK_IMAGE_ASPECT_COLOR_BIT);
-    depth = make_texture(options.depth_format, render, in | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
-    motion = make_texture(VK_FORMAT_R16G16_SFLOAT, options.flags & 2 ? render : output, in, VK_IMAGE_ASPECT_COLOR_BIT);
+    const VkExtent2D input = max_render();
+    color = make_texture(options.color_format, input, in, VK_IMAGE_ASPECT_COLOR_BIT);
+    depth = make_texture(options.depth_format, input, in | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+    motion = make_texture(VK_FORMAT_R16G16_SFLOAT, options.flags & 2 ? input : output, in, VK_IMAGE_ASPECT_COLOR_BIT);
     if (options.mask >= 0.0f)
-        mask = make_texture(VK_FORMAT_R8_UNORM, render, in, VK_IMAGE_ASPECT_COLOR_BIT);
+        mask = make_texture(VK_FORMAT_R8_UNORM, input, in, VK_IMAGE_ASPECT_COLOR_BIT);
     // The buffers always have half floats
     const VkFormat half_format = VK_FORMAT_R16G16B16A16_SFLOAT;
     const VkFormat output_format = options.output_format ? options.output_format : options.color_format;
     if (options.color_format != half_format)
-        color_half = make_texture(half_format, render, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | in, VK_IMAGE_ASPECT_COLOR_BIT);
+        color_half = make_texture(half_format, input, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | in, VK_IMAGE_ASPECT_COLOR_BIT);
     if (output_format != half_format)
         target_half = make_texture(half_format, output, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | in, VK_IMAGE_ASPECT_COLOR_BIT);
     target = make_texture(output_format, output,
@@ -402,8 +408,9 @@ bool record(VkImage image, VkExtent2D image_size)
     NVSDK_NGX_Parameter_SetF(params, "Jitter.Offset.Y", jitter_y);
     NVSDK_NGX_Parameter_SetF(params, "Sharpness", options.sharpness);
     NVSDK_NGX_Parameter_SetI(params, "Reset", frame == 0);
-    NVSDK_NGX_Parameter_SetF(params, "MV.Scale.X", float(motion.size.width));
-    NVSDK_NGX_Parameter_SetF(params, "MV.Scale.Y", float(motion.size.height));
+    const VkExtent2D motion_size = options.flags & 2 ? render : output;
+    NVSDK_NGX_Parameter_SetF(params, "MV.Scale.X", float(motion_size.width));
+    NVSDK_NGX_Parameter_SetF(params, "MV.Scale.Y", float(motion_size.height));
     for (const char* name : { "TransparencyMask", "ExposureTexture" })
         NVSDK_NGX_Parameter_SetVoidPointer(params, name, nullptr);
     NVSDK_NGX_Parameter_SetVoidPointer(params, "DLSS.Input.Bias.Current.Color.Mask", mask.image ? &mask.resource : nullptr);

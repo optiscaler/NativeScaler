@@ -917,6 +917,13 @@ std::filesystem::path user_folder()
     return home && *home ? std::filesystem::path(home) / ".local/lib/nativescaler" : std::filesystem::path();
 }
 
+std::string shown_path(const std::filesystem::path& path)
+{
+    const char* home = std::getenv("HOME");
+    const std::string text = path.string(), start = home ? home + std::string("/") : std::string();
+    return start.size() > 1 && text.starts_with(start) ? "~/" + text.substr(start.size()) : text;
+}
+
 std::filesystem::path option_path(const std::string& value)
 {
     if (value.size() > 1 && value[1] == ':')

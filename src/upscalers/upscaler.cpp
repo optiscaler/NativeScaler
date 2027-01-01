@@ -263,6 +263,7 @@ class Feature
     {
         m_max_render = info.render;
         target = info.output;
+        status.fsr4_problem = ffx::fsr4_problem(*device);
     }
 
     // Everything a context is created from

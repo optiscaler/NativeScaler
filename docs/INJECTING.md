@@ -317,7 +317,8 @@ The hooks around the filter do what SDL only allows on the event thread, and ans
 - Other libraries come from the container, so check them there: `_v2-entry-point --verb=waitforexitandrun -- ldd layer.so`.
   `libfreetype.so.6` is in both sniper and SteamLinuxRuntime_4.
 - In the container the *installed* layer won over the one in `VK_ADD_IMPLICIT_LAYER_PATH` with the same name; outside it was
-  the other way around. Install before testing in there, and make sure you are looking at the new build.
+  the other way around. Install before testing in there, or set `VK_IMPLICIT_LAYER_PATH` to `build/layer` inside of the container (behind the `--`), and make
+  sure you are looking at the new build.
 
 ## Testing
 

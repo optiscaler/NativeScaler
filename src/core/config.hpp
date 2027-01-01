@@ -361,6 +361,7 @@ std::filesystem::path xdg_dir(const char* variable, const char* home_fallback);
 // games user_folder() and the folder of this library. Only those that exist.
 const std::vector<std::filesystem::path>& opti_folders();
 std::filesystem::path library_folder(); // of this library
+std::string shown_path(const std::filesystem::path& path); // for messages, with ~ for $HOME
 std::filesystem::path user_folder();    // ~/.local/lib/nativescaler, the same unless a package installed it. Empty without $HOME
 std::filesystem::path option_path(const std::string& value); // relative to the executable, empty for one of a Windows drive
 
