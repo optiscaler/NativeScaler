@@ -14,6 +14,10 @@
 namespace ns
 {
 class Overlay;
+namespace framegen
+{
+class Output;
+}
 
 #define NS_INSTANCE_FUNCTIONS(X)                                                                                     \
     X(DestroyInstance)                                                                                               \
@@ -28,10 +32,14 @@ class Overlay;
     X(GetPhysicalDeviceProperties2)                                                                                  \
     X(GetPhysicalDeviceProperties2KHR)                                                                               \
     X(GetPhysicalDeviceQueueFamilyProperties)                                                                        \
+    X(GetPhysicalDeviceSurfaceCapabilities2KHR)                                                                      \
     X(GetPhysicalDeviceSurfaceCapabilitiesKHR)                                                                       \
-    X(GetPhysicalDeviceSurfacePresentModesKHR)
+    X(GetPhysicalDeviceSurfacePresentModesKHR)                                                                       \
+    X(GetPhysicalDeviceSurfaceSupportKHR)
 
 #define NS_DEVICE_FUNCTIONS(X)                                                                                       \
+    X(AcquireNextImage2KHR)                                                                                          \
+    X(AcquireNextImageKHR)                                                                                           \
     X(AllocateCommandBuffers)                                                                                        \
     X(AllocateDescriptorSets)                                                                                        \
     X(AllocateMemory)                                                                                                \
@@ -51,10 +59,10 @@ class Overlay;
     X(CmdWriteTimestamp)                                                                                             \
     X(CreateBuffer)                                                                                                  \
     X(CreateCommandPool)                                                                                             \
-    X(CreateEvent)                                                                                                   \
     X(CreateComputePipelines)                                                                                        \
     X(CreateDescriptorPool)                                                                                          \
     X(CreateDescriptorSetLayout)                                                                                     \
+    X(CreateEvent)                                                                                                   \
     X(CreateFence)                                                                                                   \
     X(CreateFramebuffer)                                                                                             \
     X(CreateImage)                                                                                                   \
@@ -88,12 +96,17 @@ class Overlay;
     X(EndCommandBuffer)                                                                                              \
     X(FreeMemory)                                                                                                    \
     X(GetBufferMemoryRequirements)                                                                                   \
+    X(GetCalibratedTimestampsKHR)                                                                                    \
     X(GetDeviceQueue)                                                                                                \
     X(GetDeviceQueue2)                                                                                               \
     X(GetEventStatus)                                                                                                \
+    X(GetFenceStatus)                                                                                                \
     X(GetImageMemoryRequirements)                                                                                    \
+    X(GetPastPresentationTimingEXT)                                                                                  \
     X(GetQueryPoolResults)                                                                                           \
     X(GetSwapchainImagesKHR)                                                                                         \
+    X(GetSwapchainStatusKHR)                                                                                         \
+    X(GetSwapchainTimeDomainPropertiesEXT)                                                                           \
     X(MapMemory)                                                                                                     \
     X(QueueBindSparse)                                                                                               \
     X(QueuePresentKHR)                                                                                               \
@@ -101,10 +114,17 @@ class Overlay;
     X(QueueSubmit2)                                                                                                  \
     X(QueueSubmit2KHR)                                                                                               \
     X(QueueWaitIdle)                                                                                                 \
+    X(ReleaseSwapchainImagesEXT)                                                                                     \
+    X(ReleaseSwapchainImagesKHR)                                                                                     \
     X(ResetEvent)                                                                                                    \
     X(ResetFences)                                                                                                   \
+    X(SetHdrMetadataEXT)                                                                                             \
+    X(SetSwapchainPresentTimingQueueSizeEXT)                                                                         \
+    X(UnmapMemory)                                                                                                   \
     X(UpdateDescriptorSets)                                                                                          \
-    X(WaitForFences)
+    X(WaitForFences)                                                                                                 \
+    X(WaitForPresent2KHR)                                                                                            \
+    X(WaitForPresentKHR)
 
 struct InstanceData
 {
@@ -146,6 +166,7 @@ struct DeviceData
     uint32_t graphics_families = 0; // bits, only set when the device has queues of other families as well
 
     std::unique_ptr<Overlay> overlay; // null without VK_KHR_swapchain
+    std::unique_ptr<framegen::Output> framegen; // null unless frame generation was on when the game started
     bool fsr4_ready = false;          // created with everything fsr4-vk needs
     bool fsr31_ready = false;         // the same for FSR 3.1, custom upscalers and post_process.cpp
     bool fsr31_fp16 = false;          // and with 16 bit types, which its faster shaders use

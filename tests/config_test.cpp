@@ -139,6 +139,12 @@ int main(int argc, char** argv)
          "[CAS]\nOptiSharpenModel=2\nOptiSharpenTexture=3.000000\n");
     test("scalers that no longer exist", "[OutputScaling]\nDownscaler=6\n", nothing, "[OutputScaling]\nDownscaler=4\n");
 
+    test("frame generation, and OptiScaler's choices that aren't here stay",
+         "[FrameGen]\nEnabled=false\nFGInput=upscaler\nFGOutput=FSRFG\nFGNvngxReplacement=Nukems\n[FlipMeter]\nInterpolationCount=9\n"
+         "[Menu]\nFGShortcutKey=-1\n",
+         [](Config& c) { EXPECT(c.FGInput.value_or_default() == "upscaler" && c.FGFlipMeterInterpolationCount.value_or_default() == 1); },
+         "[FrameGen]\nEnabled=false\nFGInput=upscaler\nFGOutput=FSRFG\nFGNvngxReplacement=auto\n[FlipMeter]\nInterpolationCount=auto\n"
+         "[Menu]\nFGShortcutKey=-1\n");
     test("LightTheme becomes Theme", "[Menu]\nBlur=false\n\n; old\nLightTheme=true\n\n; next\n[CAS]\n",
          [](Config& c) { EXPECT(c.Theme.value_or_default() == ns::MenuTheme::Light); },
          "[Menu]\nBlur=false\n\n; dark, light or modern - Default (auto) is dark\nTheme = light\n\n; next\n[CAS]\n");

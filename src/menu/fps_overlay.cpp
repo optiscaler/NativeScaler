@@ -5,6 +5,7 @@
 #include "menu/fps_overlay.hpp"
 #include "core/config.hpp"
 #include "core/log.hpp"
+#include "framegen/framegen.hpp"
 #include "menu/input/input.hpp"
 #include "menu/menu_theme.hpp"
 
@@ -465,7 +466,7 @@ void RenderPerformanceOverlay(const Context& ctx)
 
             ImGui::PushFont(gOverlayFont, overlayFontPx); // null keeps the current one
 
-            // Not here from OptiScaler: frame generation and the low latency timings, nothing provides them
+            // Not here from OptiScaler: the low latency timings, nothing provides them
             const auto overlayType = config->FpsOverlayType.value_or_default();
             const bool hasFeature = currentFeature != nullptr;
 
@@ -521,6 +522,7 @@ void RenderPerformanceOverlay(const Context& ctx)
             struct ShownTimes
             {
                 double frameRate = 0.0;
+                double baseFrameRate = 0.0;
                 double frameTime = 0.0;
                 double averageFrameTime = 0.0;
                 double lastFrameTime = 0.0;
@@ -533,8 +535,18 @@ void RenderPerformanceOverlay(const Context& ctx)
             static uint32_t summedFrames = 0;
             static double shownAt = 0.0;
 
-            summed.frameRate += frameTime > 0.0f ? 1000.0 / frameTime : 0.0;
-            summed.frameTime += frameTime;
+            // With frame generation the FPS are those on the display, and the game's own come second
+            const auto fg = framegen::status();
+            const bool fgGenerating = fg.generated > 0 && fg.output_fps > 0.0f;
+            const float baseFrameTime = RecentAverage(*ctx.gameFrameTimes, 100);
+            const double baseFrameRate = baseFrameTime > 0.0f ? 1000.0 / baseFrameTime : 0.0;
+            std::string fgText;
+            if (framegen::active())
+                fgText = fg.generated > 0 ? StrFmt("Flip Meter x%u", fg.generated + 1) : "Flip Meter off";
+
+            summed.baseFrameRate += baseFrameRate;
+            summed.frameRate += fgGenerating ? (double) fg.output_fps : baseFrameRate;
+            summed.frameTime += fgGenerating ? 1000.0 / (double) fg.output_fps : (double) frameTime;
             summed.averageFrameTime += averageFrameTime;
             summed.lastFrameTime += ctx.frameTimes->At(plotWidth - 1);
             summed.lastUpscalerTime += ctx.upscalerTimes->At(plotWidth - 1);
@@ -547,6 +559,7 @@ void RenderPerformanceOverlay(const Context& ctx)
             {
                 const double frames = static_cast<double>(summedFrames);
                 shown = { summed.frameRate / frames,
+                          summed.baseFrameRate / frames,
                           summed.frameTime / frames,
                           summed.averageFrameTime / frames,
                           summed.lastFrameTime / frames,
@@ -558,7 +571,7 @@ void RenderPerformanceOverlay(const Context& ctx)
                 shownAt = now;
             }
 
-            const std::string fpsValue = StrFmt("%.1f", shown.frameRate);
+            const std::string fpsValue = fgGenerating ? StrFmt("%.1f/%.1f", shown.frameRate, shown.baseFrameRate) : StrFmt("%.1f", shown.frameRate);
             const double averageFrameRate = shown.averageFrameTime > 0.0 ? 1000.0 / shown.averageFrameTime : 0.0;
 
             const auto overlayRows = OverlayRows(overlayType);
@@ -580,6 +593,9 @@ void RenderPerformanceOverlay(const Context& ctx)
                 else if (averages)
                     line.Label(L(", Avg: ", " Avg "))
                         .Value("fpsAverage", StrFmt("%.1f", averageFrameRate));
+
+                if (!fgText.empty())
+                    line.Label(" (" + fgText + ")");
 
                 if (!featureText.empty() && !hideUpscaler)
                     line.Label(" | " + featureText);

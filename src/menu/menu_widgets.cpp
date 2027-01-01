@@ -30,6 +30,7 @@ static bool LightBackground()
 }
 
 ImVec4 StatusOk() { return LightBackground() ? ImVec4(0.f, 0.4f, 0.f, 1.f) : ImVec4(0.35f, 0.85f, 0.45f, 1.f); }
+ImVec4 StatusError() { return LightBackground() ? ImVec4(0.8f, 0.f, 0.f, 1.f) : ImVec4(1.f, 0.f, 0.f, 1.f); }
 ImVec4 StatusWarn() { return LightBackground() ? ImVec4(0.5f, 0.25f, 0.f, 1.f) : ImVec4(1.f, 0.8f, 0.f, 1.f); }
 
 // CARDS -----------------------------

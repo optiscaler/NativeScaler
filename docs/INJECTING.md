@@ -124,6 +124,10 @@ finds our exports. Tested with the fake game only, lazily and fully bound, also 
 - **Don't wait for a lock in these hooks**, a constructor may call them with the dynamic linker's lock held. Skip the search.
 - Don't patch the module the original is in (an interposer's call would come back), nor your own provider, which has the
   very name you redirect. Your own `dlopen` calls are safe because your own module is never patched.
+- **Another thread may be in `dlopen` while you patch.** `dl_iterate_phdr` shows a module before it is relocated. With lazy binding the dynamic linker
+  then adds the module's base to what is in each slot, your address included, and the next call through it crashes. Until then the slots have small
+  addresses from when it was linked (0 without a PLT): leave such a module for the next search. It crashed in one of four starts with a library
+  that loads on a thread of its own.
 - Return `dlopen(own path, RTLD_NOLOAD)`: a reference of its own, so the program's `dlclose` is harmless.
 - Match your own library by its bare name only. The Vulkan loader opens the layer by its path again for every instance,
   which first looked like a program asking for us.
@@ -213,6 +217,41 @@ text, in the format custom upscalers have in `vulkan_requirements.ini` (`plugin_
   works from inside, tried with loader 1.4 only.
 - Nobody can ask Vulkan what a device was created with, only what the GPU supports. A library that uses optional features has to
   be told: AMD's backend took 16 bit types for enabled because the GPU has them.
+
+## A swapchain of our own
+
+Frame generation, `src/framegen/swapchain.cpp`. Works in BeamNG.drive, and in the fake game, on RADV and Hyprland.
+
+- The game gets a made up handle and images of ours, and the driver's swapchain belongs to a thread of ours. So it can be created again at any time, with
+  another present mode or more images, without the game.
+- Every function that takes a swapchain has to be hooked then. Leave the game its own swapchain when it enables an extension with more of them.
+- Presenting needs a queue the game doesn't use: raise the count in `vkCreateDevice`, at best of a family without graphics. What is on the game's queue
+  waits for its next frame. Queues you get yourself need `pfnSetDeviceLoaderData`, and `vkDeviceWaitIdle` needs a lock for them.
+- Copy the game's image on the queue it presents from and give it back when that is done. Queue family ownership is then no problem, our own images
+  are shared.
+- Depth and motion vectors are overwritten by the next frame, copy them at the upscaler's call. With a shader: nobody knows whether the game's images can be
+  copied, but they can be sampled.
+- The game may have submitted the next frame before it presents this one, BeamNG.drive does now and then. Remember which batch of `vkQueueSubmit` a command buffer
+  is in and which one signals each semaphore: what belongs to a present was submitted before the semaphores it waits for. For games that record in
+  secondary command buffers it is a guess **(untested)**.
+- **The game may never destroy its swapchain.** BeamNG.drive closes its window and then destroys the device. Don't destroy the driver's swapchain for it
+  then: the connection to the compositor is gone, and Mesa crashes.
+- **The loader holds its lock during `vkDestroyDevice`**, and `vkGetInstanceProcAddr` needs it. Waiting there for a thread that is starting a generator is
+  a deadlock. Wait when the last swapchain goes.
+- **Draw the menu after the generation**, once and then on all frames. ImGui's backend needs as many vertex buffers as there are drawings.
+- Count a frame from when the GPU is done with it, not from the present call: with a busy GPU that is 20 to 30 ms later.
+- Let the game get two frames ahead. When it waits for the last one to be shown, the frame time grows by the time we hold it back, and that grows with
+  the frame time.
+- Note the time the GPU is done on a thread that does nothing else. The one that presents may be waiting for an image of the driver, and uneven times
+  planned from that made it wait again: the game got three frames at once and then none for 50 ms.
+- Two images more than are needed: a compositor that draws returns them only when its own work is through, which waits behind the game's.
+- FIFO slows the game down when there are more frames than the display shows. They are then shown later and later after their target, which tells it
+  without a refresh rate (compositors may report 0). Without V-Sync we hold the frames ourselves then.
+- An FPS limit for what is shown: hold the game back to limit / multiplier after its present, and give every present a target at least 1 / limit after the one
+  before. Targets alone (vkd3d-proton) only slow the game down once the queue of images is full, which is latency.
+- `VK_EXT_present_timing`: target times only work with FIFO. X11 only has relative ones, too coarse for this. Ask for the times of past presents
+  regularly, their queue is limited. The swapchain's clock was `CLOCK_MONOTONIC`, but measure the difference.
+- Frames arrived 0.18 ms after their target on a virtual display with 144 Hz. VRR and a real monitor **(untested)** here, flipmeter-linux measured those.
 
 ## Changing the game's samplers
 

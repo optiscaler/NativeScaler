@@ -3,11 +3,14 @@
 #include "core/config.hpp"
 #include "core/log.hpp"
 #include "core/plugins.hpp"
+#include "framegen/framegen.hpp"
+#include "framegen/swapchain.hpp"
 #include "hooks/dl_hooks.hpp"
 #include "inputs/ffx_input.hpp"
 #include "inputs/ngx.hpp"
 #include "layer/device_features.hpp"
 #include "layer/frame_limit.hpp"
+#include "layer/low_latency.hpp"
 #include "layer/present_mode.hpp"
 #include "layer/sampler_overrides.hpp"
 #include "layer/spoofing.hpp"
@@ -21,6 +24,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <strings.h>
 #include <vector>
@@ -66,7 +70,9 @@ std::vector<std::vector<FeatureUser>> device_attempts()
     for (auto& custom : ffx::custom_requirements())
         (strcasecmp(custom.name.c_str(), selected.c_str()) == 0 ? wanted : others).push_back(std::move(custom));
 
-    const std::vector<FeatureUser> basic { feature_users::fsr31, feature_users::textures };
+    std::vector<FeatureUser> basic { feature_users::fsr31, feature_users::textures };
+    if (framegen::active())
+        basic.push_back(feature_users::framegen);
     std::vector<FeatureUser> fsr4;
     // Also when nothing has asked for an upscaler yet, a program may load the FidelityFX library later
     if (ffx::fsr4_provider() || ffx::custom_without_requirements())
@@ -104,12 +110,19 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info, 
         return VK_ERROR_INITIALIZATION_FAILED;
 
     spoofing::apply_config();
+    framegen::decide();
     plugins::load();     // before anything asks for upscalers, a plugin may register one
     ffx_input::decide(); // before the provider is loaded
 
     // FSR 4 needs Vulkan 1.3 and games often ask for less. The version is only an upper limit for what they may use.
     const bool replaced = config().VulkanUpscaler.value_or_default() != "dlss";
-    const auto customs = replaced ? ffx::custom_requirements() : std::vector<FeatureUser>();
+    auto customs = replaced ? ffx::custom_requirements() : std::vector<FeatureUser>();
+    const auto has_surface = [&] {
+        return std::any_of(info->ppEnabledExtensionNames, info->ppEnabledExtensionNames + info->enabledExtensionCount,
+                           [](const char* name) { return std::strcmp(name, VK_KHR_SURFACE_EXTENSION_NAME) == 0; });
+    };
+    if (replaced && framegen::active() && has_surface())
+        customs.push_back(feature_users::framegen);
     const uint32_t wanted_version = std::max(VK_API_VERSION_1_3, needed_api_version(customs));
     VkInstanceCreateInfo modified = *info;
     VkApplicationInfo app_info { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO };
@@ -154,9 +167,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info, 
     static std::once_flag key_once;
     std::call_once(key_once, [] {
         const auto& c = config();
-        input::set_shortcuts(c.ShortcutKey.value_or_default(), c.FpsShortcutKey.value_or_default(),
+        input::set_shortcuts(c.ShortcutKey.value_or_default(), c.FGShortcutKey.value_or_default(), c.FpsShortcutKey.value_or_default(),
                              c.FpsCycleShortcutKey.value_or_default());
         upscaler::apply_config();
+        framegen::apply_config();
         frame_limit::apply_config();
         present_mode::apply_config();
         sampler_overrides::apply_config();
@@ -216,18 +230,25 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device, co
     dl::install(); // modules loaded since the instance was created
     bool created = false, fsr31_ready = false, fsr31_fp16 = false;
     std::vector<FeatureSet> feature_sets;
+    std::optional<framegen::QueueChoice> queue_choice;
     bool sampler_anisotropy = sampler_overrides::has_anisotropy(*info);
     if (ngx::emulating() || ffx_input::seen())
     {
         const auto attempts = device_attempts();
+        std::optional<framegen::MoreQueues> more_queues;
+        if (framegen::active())
+            more_queues.emplace(*instance, physical_device, *info);
         for (const auto& users : attempts)
         {
-            const DeviceFeatures features(*instance, physical_device, *info, users);
+            const bool with_queues = more_queues && !users.empty(); // the last attempt is what the game asks for
+            const DeviceFeatures features(*instance, physical_device, with_queues ? more_queues->info() : *info, users);
             link->u.pLayerInfo = next_link; // the layers below advance it as well
             const VkResult result = create(physical_device, &features.info(), allocator, device);
             if (result == VK_SUCCESS)
             {
                 created = true;
+                if (with_queues)
+                    queue_choice = more_queues->choice();
                 feature_sets = features.sets();
                 fsr31_ready = features.fsr31();
                 fsr31_fp16 = features.fsr31_fp16();
@@ -285,6 +306,18 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device, co
     if (data->QueuePresentKHR && data->CreateSwapchainKHR)
         data->overlay = std::make_unique<Overlay>(*data);
 
+    if (framegen::active() && data->overlay)
+    {
+        std::vector<uint32_t> used;
+        for (uint32_t i = 0; i < info->queueCreateInfoCount; i++)
+            used.push_back(info->pQueueCreateInfos[i].queueFamilyIndex);
+        const auto extension = framegen::unsupported_extension(*info);
+        const std::string problem = !created          ? "No upscaler is replaced in this game"
+                                    : !extension.empty() ? "The game uses " + extension + ", which needs the driver's swapchain"
+                                                         : "";
+        data->framegen = std::make_unique<framegen::Output>(data, queue_choice, std::move(used), problem);
+    }
+
     VkPhysicalDeviceProperties props;
     instance->GetPhysicalDeviceProperties(physical_device, &props);
     LOG_INFO("device created on %s%s%s%s", props.deviceName, data->overlay ? "" : " (no swapchain extension)",
@@ -300,14 +333,16 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
 {
     if (!device)
         return;
-    std::shared_ptr<DeviceData> data;
-    {
-        std::unique_lock lock(g_mutex);
-        auto node = g_devices.extract(key(device));
-        data = node.mapped();
-    }
+    const auto data = find(g_devices, device); // libraries clean up through the hooks, so it is known until they are done
+    if (data->overlay && data->framegen)
+        data->overlay.reset(); // has views of the swapchain's images
+    data->framegen.reset();
     upscaler::on_destroy_device(*data);
     data->overlay.reset();
+    {
+        std::unique_lock lock(g_mutex);
+        g_devices.erase(key(device));
+    }
     data->DestroyDevice(device, allocator);
 }
 
@@ -318,6 +353,9 @@ VKAPI_ATTR VkResult VKAPI_CALL DeviceWaitIdle(VkDevice device)
         return VK_SUCCESS;
     const auto data = find(g_devices, device);
     const GraphicsQueueLock lock(*data, data->graphics_queue);
+    if (!data->framegen)
+        return data->DeviceWaitIdle(device);
+    const auto queues = data->framegen->lock_queues();
     return data->DeviceWaitIdle(device);
 }
 VKAPI_ATTR VkResult VKAPI_CALL QueueWaitIdle(VkQueue queue)
@@ -330,18 +368,39 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t count, const 
 {
     const auto data = find(g_devices, queue);
     const GraphicsQueueLock lock(*data, queue);
+    if (data->framegen)
+        for (uint32_t i = 0; i < count; i++)
+            data->framegen->inputs().submitted({ submits[i].pCommandBuffers, submits[i].commandBufferCount },
+                                               { submits[i].pSignalSemaphores, submits[i].signalSemaphoreCount });
     return data->QueueSubmit(queue, count, submits, fence);
+}
+void note_submits(DeviceData& data, uint32_t count, const VkSubmitInfo2* submits)
+{
+    if (!data.framegen)
+        return;
+    for (uint32_t i = 0; i < count; i++)
+    {
+        std::vector<VkCommandBuffer> buffers;
+        std::vector<VkSemaphore> signals;
+        for (uint32_t j = 0; j < submits[i].commandBufferInfoCount; j++)
+            buffers.push_back(submits[i].pCommandBufferInfos[j].commandBuffer);
+        for (uint32_t j = 0; j < submits[i].signalSemaphoreInfoCount; j++)
+            signals.push_back(submits[i].pSignalSemaphoreInfos[j].semaphore);
+        data.framegen->inputs().submitted(buffers, signals);
+    }
 }
 VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2(VkQueue queue, uint32_t count, const VkSubmitInfo2* submits, VkFence fence)
 {
     const auto data = find(g_devices, queue);
     const GraphicsQueueLock lock(*data, queue);
+    note_submits(*data, count, submits);
     return data->QueueSubmit2(queue, count, submits, fence);
 }
 VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2KHR(VkQueue queue, uint32_t count, const VkSubmitInfo2* submits, VkFence fence)
 {
     const auto data = find(g_devices, queue);
     const GraphicsQueueLock lock(*data, queue);
+    note_submits(*data, count, submits);
     return data->QueueSubmit2KHR(queue, count, submits, fence);
 }
 VKAPI_ATTR VkResult VKAPI_CALL QueueBindSparse(VkQueue queue, uint32_t count, const VkBindSparseInfo* binds, VkFence fence)
@@ -402,7 +461,20 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         data->instance->GetPhysicalDeviceSurfaceCapabilitiesKHR(data->physical_device, info->surface, &caps) == VK_SUCCESS)
         modified.imageUsage |= caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     present_mode::Creation mode(*data, modified);
-    const VkResult result = data->CreateSwapchainKHR(device, &modified, allocator, swapchain);
+    VkResult result = VK_SUCCESS;
+    const bool ours = data->framegen && data->framegen->create_swapchain(modified, *swapchain, result);
+    if (!ours)
+    {
+        if (data->framegen)
+            modified.oldSwapchain = data->framegen->retire(info->oldSwapchain);
+        result = data->CreateSwapchainKHR(device, &modified, allocator, swapchain);
+    }
+    else
+    {
+        // What the menu is drawn on
+        modified.imageFormat = framegen::without_srgb(modified.imageFormat);
+        modified.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+    }
     if (result == VK_SUCCESS)
         mode.created(*swapchain);
     if (result == VK_SUCCESS && data->overlay)
@@ -418,7 +490,40 @@ VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device, VkSwapchainKHR s
         data->overlay->on_destroy_swapchain(swapchain);
     present_mode::on_destroy_swapchain(device, swapchain);
     frame_limit::on_destroy_swapchain(device, swapchain);
-    data->DestroySwapchainKHR(device, swapchain, allocator);
+    low_latency::on_destroy_swapchain(swapchain);
+    if (!data->framegen || !data->framegen->destroy_swapchain(swapchain))
+        data->DestroySwapchainKHR(device, swapchain, allocator);
+}
+
+// With frame generation. Usually there is one swapchain, and it is ours
+VkResult present_ours(DeviceData& data, VkQueue queue, const VkPresentInfoKHR& info)
+{
+    VkResult result = VK_SUCCESS;
+    bool waited = false;
+    for (uint32_t i = 0; i < info.swapchainCount; i++)
+    {
+        VkResult one;
+        if (const auto ours = data.framegen->find(info.pSwapchains[i]))
+            one = ours->present(queue, info, i, !waited);
+        else if (info.swapchainCount == 1)
+            one = data.overlay->present(queue, info);
+        else
+        {
+            VkPresentInfoKHR single { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
+            single.waitSemaphoreCount = waited ? 0 : info.waitSemaphoreCount;
+            single.pWaitSemaphores = info.pWaitSemaphores;
+            single.swapchainCount = 1;
+            single.pSwapchains = &info.pSwapchains[i];
+            single.pImageIndices = &info.pImageIndices[i];
+            one = data.QueuePresentKHR(queue, &single);
+        }
+        waited = true;
+        if (info.pResults)
+            info.pResults[i] = one;
+        if (one != VK_SUCCESS && result >= 0)
+            result = one;
+    }
+    return result;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* info)
@@ -430,8 +535,14 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
 
     VkPresentInfoKHR modified = *info;
     present_mode::Present mode(data->handle, modified);
-    const VkResult result = data->overlay ? data->overlay->present(queue, modified) : data->QueuePresentKHR(queue, &modified);
-    frame_limit::sleep(data->handle, modified); // after the driver's present, as OptiScaler does it
+    const VkSwapchainKHR swapchain = info->swapchainCount ? info->pSwapchains[0] : VK_NULL_HANDLE;
+    low_latency::present_begin(swapchain);
+    const VkResult result = data->framegen  ? present_ours(*data, queue, modified)
+                            : data->overlay ? data->overlay->present(queue, modified)
+                                            : data->QueuePresentKHR(queue, &modified);
+    const uint32_t presents = framegen::presents_per_frame();
+    if (!low_latency::sleep(swapchain, uint64_t(frame_limit::interval()) * presents))
+        frame_limit::sleep(data->handle, modified, presents); // after the driver's present, as OptiScaler does it
     return mode.finish(result);
 }
 
@@ -471,6 +582,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, cons
     // Null means the game did not enable the extension; hooking must not make the function appear.
     if (!next)
         return nullptr;
+    if (const auto hook = framegen::find_hook(name))
+        return hook;
     const auto hook = find_hook(g_device_hooks, name);
     return hook ? hook : next;
 }
@@ -484,6 +597,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance instance
     if (!next)
         return nullptr;
     if (const auto hook = spoofing::find_hook(name))
+        return hook;
+    if (const auto hook = framegen::find_hook(name))
         return hook;
     const auto hook = find_hook(g_device_hooks, name);
     return hook ? hook : next;

@@ -125,6 +125,16 @@ struct Config
     // [Upscalers]
     Option<std::string> VulkanUpscaler { "ffx", SoftDefault }; // auto: leaves DLSS alone when there is an NVIDIA GPU
 
+    // [FrameGen], the input and output are read when the game starts
+    Option<bool> FGEnabled { false, SoftDefault };
+    Option<std::string> FGInput { "nofg" };   // nofg or upscaler. OptiScaler's others are kept, but do nothing
+    Option<std::string> FGOutput { "nofg" };  // nofg or flipmeter
+    Option<std::string> FGNvngxReplacement { "Nukems" }; // the name of a generator, for others the first one is used
+    Option<bool> FGSkipReset { false };
+
+    // [FlipMeter]
+    Option<int> FGFlipMeterInterpolationCount { 1 }; // generated frames for each of the game's
+
     // [Inputs]
     Option<bool> EnableDlssInputs { true };
     Option<bool> EnableFfxInputs { true, SoftDefault };
@@ -274,6 +284,7 @@ struct Config
     Option<float> FpsOverlayPosX { 0.0f };
     Option<float> FpsOverlayPosY { 0.0f };
     Option<FpsOverlay> FpsOverlayType { FpsOverlay_FullGraph };
+    KeyOption FGShortcutKey { 0x23 };       // VK_END
     KeyOption FpsShortcutKey { 0x21 };      // VK_PRIOR
     KeyOption FpsCycleShortcutKey { 0x22 }; // VK_NEXT
     Option<bool> FpsOverlayHorizontal { false };

@@ -11,7 +11,8 @@ namespace ns::fps_overlay
 struct Context
 {
     double now;                                 // milliseconds
-    RingBuffer<float, plotWidth>* frameTimes;    // of every present, milliseconds
+    RingBuffer<float, plotWidth>* frameTimes;    // of every present, generated frames too, milliseconds
+    RingBuffer<float, plotWidth>* gameFrameTimes; // only of the game's
     RingBuffer<float, plotWidth>* upscalerTimes; // GPU time of the same presents, 0 without an upscaler
     const upscaler::Status* feature;            // null when no upscaler is running
     float splashHeight;                         // 0 when the splash message isn't shown

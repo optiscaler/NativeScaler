@@ -151,4 +151,5 @@ void PlotLinesWithRange(const char* label, float (*values_getter)(void* data, in
 // Status colors shared by the whole menu
 ImVec4 StatusOk();
 ImVec4 StatusWarn();
+ImVec4 StatusError();
 } // namespace ns

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <dlfcn.h>
 #include <string>
@@ -15,6 +16,13 @@ namespace checks
 {
 // What reached the driver, from probe_layer.cpp. Needs that layer below NativeScaler:
 // VK_ADD_LAYER_PATH=build/test_layers VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation:VK_LAYER_NATIVESCALER_probe
+struct Presented
+{
+    unsigned width = 0, height = 0;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    std::vector<unsigned char> pixels; // as they are in the image
+    unsigned long long target = 0;     // the time it is for, with VK_EXT_present_timing
+};
 struct Probe
 {
     int mode = -1;             // of the swapchain created last
@@ -25,6 +33,8 @@ struct Probe
     VkSamplerCreateInfo sampler {}; // created last, without its pNext
     std::vector<std::string> instance, device; // extensions, and features as Struct::member, of the last attempt
     int devices = 0;                           // attempts
+    mutable int capture = 0;                       // presents whose images are still to be saved, which takes long for each
+    mutable std::vector<Presented> captured;
 };
 inline const Probe* probe()
 {
@@ -69,6 +79,13 @@ template <typename Frame> bool check_fps(double expected, Frame&& frame, const c
         const double now = seconds(CLOCK_MONOTONIC);
         times.push_back(now - last);
         last = now;
+    }
+    if (std::getenv("NS_FRAME_TIMES")) // the last ones, as the game sees them
+    {
+        std::printf("frame times:");
+        for (size_t i = times.size() - std::min<size_t>(times.size(), 24); i < times.size(); i++)
+            std::printf(" %.1f", times[i] * 1e3);
+        std::printf("\n");
     }
     const double used = (seconds(CLOCK_THREAD_CPUTIME_ID) - cpu) / (last - start);
     const double mean = (last - start) / count;

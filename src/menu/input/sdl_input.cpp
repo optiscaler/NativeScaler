@@ -129,6 +129,8 @@ uint32_t button_bit(int button) { return button >= 1 && button <= 32 ? 1u << (bu
 // They act when the key is released, as in OptiScaler, where the game gets these keys as well while the menu is closed.
 void use_shortcut(int key, bool open)
 {
+    if (keys::matches(input::fg_shortcut_key, key))
+        input::fg_pressed = true;
     if (keys::matches(input::fps_shortcut_key, key))
         input::fps_pressed = true;
     if (keys::matches(input::fps_cycle_shortcut_key, key))

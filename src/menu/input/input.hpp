@@ -32,10 +32,10 @@ inline std::atomic<bool> has_gamepad { false };       // there is one that contr
 inline std::atomic<int> refresh_rate { -1 }; // of the window's display, set when the menu opens. The menu takes it
 
 // Shortcuts as Windows virtual key codes, see keys.hpp. The event thread compares with them.
-void set_shortcuts(int menu, int fps, int fps_cycle);
-inline std::atomic<int> shortcut_key { 0 }, fps_shortcut_key { 0 }, fps_cycle_shortcut_key { 0 };
+void set_shortcuts(int menu, int fg, int fps, int fps_cycle);
+inline std::atomic<int> shortcut_key { 0 }, fg_shortcut_key { 0 }, fps_shortcut_key { 0 }, fps_cycle_shortcut_key { 0 };
 // Set when the shortcut was used, the presenting thread takes them
-inline std::atomic<bool> fps_pressed { false }, fps_cycle_pressed { false };
+inline std::atomic<bool> fg_pressed { false }, fps_pressed { false }, fps_cycle_pressed { false };
 
 // While capturing, the next key press is stored instead of being used. Escape cancels, Backspace stores "unbound".
 inline std::atomic<bool> capturing_key { false };

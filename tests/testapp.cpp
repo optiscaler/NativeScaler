@@ -8,6 +8,7 @@
 //   scene:X,Y               move the scene by that many pixels per frame
 //   quality:DB              the upscaled image has to be that much closer to the exact one than bilinear (PSNR)
 //   nodlss                  release the feature
+//   images:N                replace the images the feature gets, then N frames
 //   recreate:N              create the feature N times, with a few frames each
 //   use:N                   with --eyes: only the first N features are used from now on, the others stay
 //   dump:FILE               the upscaled image, see scene::dump
@@ -29,6 +30,9 @@
 //   view:keys=N,pad=N,axis=N,joy=N,joyaxis=N,hat=N    what the game thinks is pressed, from the events alone: keys, bits
 //                           of gamepad and joystick buttons, the first axis of both
 //   state:keys=N,pad=N,axis=N,joy=N,joyaxis=N,hat=N    the same, from what SDL tells when asked
+//   fg:N                    frame generation at N times the frame rate: looks at what the driver really gets, every image has to be 1/N of a
+//                           frame after the one before it. Needs scene: with some pixels of motion, and the probe layer
+//   fgshot:PREFIX           saves the images fg: looked at
 //   fps:N                   the frame rate has to be N, 0 only prints it. A hidden window has 15 to 25 at most
 //   mode:N                  the VkPresentModeKHR the driver really got, see latency_checks.hpp
 //
@@ -45,10 +49,13 @@
 // --interactive (no script, runs until closed), --dlss (upscale with DLSS, as Baldur's Gate 3 does it: only works when the
 // layer answers in place of the fake NGX), --ffx and more (upscale through the FidelityFX API, see ffx_consumer.hpp), --eyes
 // (two features that take turns, as in VR), --present-compute (presents from a queue without graphics, while another thread uses the
-// graphics queue, as BeamNG.drive), --no-present (never presents, as a VR game may), --dl-check (dlopen and dlsym
+// graphics queue, as BeamNG.drive), --present-wait (waits for the frame before last with VK_KHR_present_wait), --no-present (never presents, as a VR game may), --dl-check (dlopen and dlsym
 // still know who calls them), --register-plugin (a menu tab of its own through plugin_sdk/nativescaler_plugin.h).
 // With --dlss: --flags=N (the create flags, see dlss_scene.hpp), --stencil (depth is D32_SFLOAT_S8_UINT),
 // --r11g11b10 (color and output, Baldur's Gate 3 has this and --stencil), --mask=V (a bias mask with that value), --sharpness=V,
+// --late-present (with --in-flight: every fifth frame is presented after the next one was submitted, as BeamNG.drive does now and then),
+// --forget-swapchain (closes the window at the end and never destroys the swapchain, also BeamNG.drive), --gpu-load=N (N large blits in each frame, for a GPU that is busy. The scene then stays as it is), --in-flight=N (goes on with the next frame while the GPU still has up to
+// N, as games do; what quality: and fg: measure isn't exact then),
 // --max-render=F (the feature is made for F times the size that is rendered, as with dynamic resolution),
 // --output=rgba8|rgba16f|b10g11r11 (only the output), --display-mv (motion vectors in the output size),
 // --no-fsr4 (the device has an extension that rules out FSR 4), --nvidia-only (DLSS only with an NVIDIA GPU that lists the
@@ -103,6 +110,20 @@ static VkCommandPool compute_pool;
 static VkCommandBuffer compute_cmd;
 static std::vector<VkSemaphore> handed_over;
 static bool present_compute = false;
+static bool present_wait = false; // --present-wait
+static bool late_present = false, forget_swapchain = false; // --late-present, --forget-swapchain
+static int gpu_load = 0;          // --gpu-load
+struct InFlight                   // what a frame needs of its own with --in-flight
+{
+    VkCommandBuffer cmd, compute_cmd;
+    VkFence fence;
+    VkSemaphore acquired;
+};
+static std::vector<InFlight> in_flight;
+static VkImage load_images[2];
+static VkDeviceMemory load_memory[2];
+static uint64_t presents = 0; // the id of the last one
+static int present_wait_failures = 0;
 static std::mutex queue_mutex; // the program's own, it knows nothing of the layer's use of the queue
 static uint32_t family = UINT32_MAX;
 static VkSurfaceKHR surface;
@@ -299,6 +320,15 @@ static void init_vulkan()
     }
     if (nvidia_only)
         add_nvidia_extensions(device_extensions);
+    VkPhysicalDevicePresentWaitFeaturesKHR wait_feature { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR, nullptr, VK_TRUE };
+    VkPhysicalDevicePresentIdFeaturesKHR id_feature { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR, &wait_feature, VK_TRUE };
+    if (present_wait)
+    {
+        wait_feature.pNext = const_cast<void*>(device_info.pNext);
+        device_info.pNext = &id_feature;
+        device_extensions.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);
+        device_extensions.push_back(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+    }
     device_info.enabledExtensionCount = uint32_t(device_extensions.size());
     device_info.ppEnabledExtensionNames = device_extensions.data();
     CHECK(vkCreateDevice(gpu, &device_info, nullptr, &device));
@@ -354,8 +384,47 @@ static void barrier(VkImage image, VkImageLayout from, VkImageLayout to, VkComma
                          nullptr, 1, &b);
 }
 
+static void record_load()
+{
+    const VkExtent2D size { 2560, 1440 };
+    for (int i = 0; i < 2 && !load_images[i]; i++)
+    {
+        VkImageCreateInfo info { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+        info.imageType = VK_IMAGE_TYPE_2D;
+        info.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+        info.extent = { size.width, size.height, 1 };
+        info.mipLevels = info.arrayLayers = 1;
+        info.samples = VK_SAMPLE_COUNT_1_BIT;
+        info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        CHECK(vkCreateImage(device, &info, nullptr, &load_images[i]));
+        VkMemoryRequirements req;
+        vkGetImageMemoryRequirements(device, load_images[i], &req);
+        VkMemoryAllocateInfo alloc { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+        alloc.allocationSize = req.size;
+        while (!(req.memoryTypeBits >> alloc.memoryTypeIndex & 1))
+            alloc.memoryTypeIndex++;
+        CHECK(vkAllocateMemory(device, &alloc, nullptr, &load_memory[i]));
+        CHECK(vkBindImageMemory(device, load_images[i], load_memory[i], 0));
+    }
+    for (const auto image : load_images)
+        barrier(image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    VkImageBlit blit {};
+    blit.srcSubresource = blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    blit.srcOffsets[1] = blit.dstOffsets[1] = { int32_t(size.width), int32_t(size.height), 1 };
+    for (int i = 0; i < gpu_load; i++)
+    {
+        vkCmdBlitImage(cmd, load_images[i % 2], VK_IMAGE_LAYOUT_GENERAL, load_images[1 - i % 2], VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_LINEAR);
+        barrier(load_images[1 - i % 2], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+    }
+}
+
 static void record_scene(VkImage target)
 {
+    if (gpu_load > 0)
+    {
+        scene::options.still = true;
+        record_load();
+    }
     // The upscaled image comes over what is there
     dlss_ok = true;
     for (int eye = 0; eye <= int(eyes) && eye < used_eyes; eye++)
@@ -459,6 +528,14 @@ static void render(const char* shot = nullptr)
 {
     if (no_present)
         return render_offscreen();
+    if (!in_flight.empty() && !shot)
+    {
+        const auto& own = in_flight[presents % in_flight.size()];
+        CHECK(vkWaitForFences(device, 1, &own.fence, VK_TRUE, UINT64_MAX));
+        vkResetFences(device, 1, &own.fence);
+        cmd = own.cmd, compute_cmd = own.compute_cmd, fence = own.fence, acquired = own.acquired;
+        scene::set_command_buffer(cmd);
+    }
     uint32_t index = 0;
     VkResult result = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &index);
     if (result == VK_ERROR_OUT_OF_DATE_KHR)
@@ -529,16 +606,50 @@ static void render(const char* shot = nullptr)
         CHECK(vkQueueSubmit(compute_queue, 1, &submit, fence));
     }
 
+    // The next frame is submitted before this one is presented
+    static int held_back = -1;
+    if (late_present && !shot && held_back < 0 && presents % 5 == 4 && in_flight.size() > 1)
+    {
+        held_back = int(index);
+        presents++;
+        return;
+    }
+    if (held_back >= 0)
+    {
+        const uint32_t held = uint32_t(std::exchange(held_back, -1));
+        VkPresentInfoKHR late { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
+        late.waitSemaphoreCount = 1;
+        late.pWaitSemaphores = present_compute ? &handed_over[held] : &rendered[held];
+        late.swapchainCount = 1;
+        late.pSwapchains = &swapchain;
+        late.pImageIndices = &held;
+        vkQueuePresentKHR(present_compute ? compute_queue : queue, &late);
+    }
+
     VkPresentInfoKHR present { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
     present.waitSemaphoreCount = 1;
     present.pWaitSemaphores = present_compute ? &handed_over[index] : &rendered[index];
     present.swapchainCount = 1;
     present.pSwapchains = &swapchain;
     present.pImageIndices = &index;
+    const uint64_t id = ++presents;
+    const VkPresentIdKHR present_id { VK_STRUCTURE_TYPE_PRESENT_ID_KHR, nullptr, 1, &id };
+    if (present_wait)
+        present.pNext = &present_id;
     result = vkQueuePresentKHR(present_compute ? compute_queue : queue, &present);
+    if (present_wait && id > 2)
+    {
+        static const auto wait = reinterpret_cast<PFN_vkWaitForPresentKHR>(vkGetDeviceProcAddr(device, "vkWaitForPresentKHR"));
+        if (const auto waited = wait(device, swapchain, id - 2, 1'000'000'000); waited != VK_SUCCESS)
+            std::printf("FAIL vkWaitForPresentKHR of %llu: %d\n", static_cast<unsigned long long>(id - 2), waited), present_wait_failures++;
+    }
 
-    CHECK(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
-    vkResetFences(device, 1, &fence);
+    if (in_flight.empty() || shot)
+    {
+        CHECK(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
+        if (in_flight.empty())
+            vkResetFences(device, 1, &fence);
+    }
     if (shot)
     {
         void* data;
@@ -800,6 +911,12 @@ int main(int argc, char** argv)
             eyes = true;
         else if (!std::strcmp(argv[arg], "--present-compute"))
             present_compute = true;
+        else if (!std::strcmp(argv[arg], "--present-wait"))
+            present_wait = true;
+        else if (!std::strcmp(argv[arg], "--late-present"))
+            late_present = true;
+        else if (!std::strcmp(argv[arg], "--forget-swapchain"))
+            forget_swapchain = true;
         else if (!std::strcmp(argv[arg], "--no-present"))
             no_present = true;
         else if (!std::strcmp(argv[arg], "--events=peep"))
@@ -839,10 +956,12 @@ int main(int argc, char** argv)
         else if (!std::strcmp(argv[arg], "--stencil"))
             scene::options.depth_format = VK_FORMAT_D32_SFLOAT_S8_UINT;
         else if (std::sscanf(argv[arg], "--flags=%i", &scene::options.flags) == 1 ||
-                 std::sscanf(argv[arg], "--mask=%f", &scene::options.mask) == 1 ||
+                 std::sscanf(argv[arg], "--mask=%f", &scene::options.mask) == 1 || std::sscanf(argv[arg], "--gpu-load=%d", &gpu_load) == 1 ||
                  std::sscanf(argv[arg], "--max-render=%f", &scene::options.max_render) == 1 ||
                  std::sscanf(argv[arg], "--sharpness=%f", &scene::options.sharpness) == 1)
             continue;
+        else if (int n = 0; std::sscanf(argv[arg], "--in-flight=%d", &n) == 1)
+            in_flight.resize(size_t(std::max(n, 0)));
         else if (!std::strcmp(argv[arg], "--output=rgba8"))
             scene::options.output_format = VK_FORMAT_R8G8B8A8_UNORM;
         else if (!std::strcmp(argv[arg], "--output=rgba16f"))
@@ -871,6 +990,26 @@ int main(int argc, char** argv)
     init_vulkan();
     std::printf("video driver %s, %ux%u\n", SDL_GetCurrentVideoDriver(), extent.width, extent.height);
 
+    if (!in_flight.empty()) // each of them has its own
+    {
+        vkDestroySemaphore(device, acquired, nullptr);
+        vkDestroyFence(device, fence, nullptr);
+    }
+    for (auto& own : in_flight)
+    {
+        VkCommandBufferAllocateInfo info { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+        info.commandPool = pool;
+        info.commandBufferCount = 1;
+        const VkFenceCreateInfo fence_info { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, VK_FENCE_CREATE_SIGNALED_BIT };
+        const VkSemaphoreCreateInfo semaphore { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+        CHECK(vkAllocateCommandBuffers(device, &info, &own.cmd));
+        info.commandPool = compute_pool;
+        if (present_compute)
+            CHECK(vkAllocateCommandBuffers(device, &info, &own.compute_cmd));
+        CHECK(vkCreateFence(device, &fence_info, nullptr, &own.fence));
+        CHECK(vkCreateSemaphore(device, &semaphore, nullptr, &own.acquired));
+    }
+
     if (!ngx_checks::run({ instance, gpu, device, cmd }))
         return ngx_checks::failures() ? 1 : 0;
 
@@ -879,7 +1018,7 @@ int main(int argc, char** argv)
     {
         if (consumer::active())
             scene::set_backend(consumer::backend());
-        dlss = scene::init({ instance, gpu, device, cmd }) && create_features(2);
+        dlss = scene::init({ instance, gpu, device, cmd, queue }) && create_features(2);
         if (!dlss)
         {
             std::printf("FAIL DLSS is not available\n");
@@ -1014,6 +1153,8 @@ int main(int argc, char** argv)
             failures += !dlss;
             frames(2);
         }
+        if (op == "images")
+            scene::replace_images(), frames(x);
         if (op == "nodlss")
         {
             for (int eye = int(eyes); eye >= 0; eye--)
@@ -1064,6 +1205,46 @@ int main(int argc, char** argv)
             }
             frames(3);
         }
+        if (op == "fg")
+        {
+            const auto* probe = checks::probe();
+            const int images = 4 * x + 1;
+            if (!probe)
+                std::printf("FAIL the probe layer isn't loaded\n"), failures++;
+            else
+            {
+                probe->captured.clear();
+                probe->capture = images;
+                for (int i = 0; i < 40 && probe->capture > 0; i++)
+                    frames(1);
+                double last = 0, worst = 0, lowest = 100;
+                std::string list;
+                const auto& captured = probe->captured;
+                for (size_t i = 0; i < captured.size(); i++)
+                {
+                    const auto& c = captured[i];
+                    const auto p = scene::position(reinterpret_cast<const uint32_t*>(c.pixels.data()), { c.width, c.height }, i ? last - 0.5 : -12,
+                                                   i ? last + 1.5 : 1);
+                    const double step = p.frame - last;
+                    worst = i ? std::max(worst, std::abs(step - 1.0 / x)) : 0;
+                    lowest = std::min(lowest, p.psnr);
+                    last = p.frame;
+                    char text[80];
+                    const double after = i && c.target && captured[i - 1].target ? double(c.target - captured[i - 1].target) / 1e6 : 0;
+                    std::snprintf(text, sizeof(text), " %.2f (%.1f dB%s", p.frame, p.psnr, after > 0 ? ", " : ")");
+                    list += text;
+                    if (after > 0)
+                        std::snprintf(text, sizeof(text), "+%.1f ms)", after), list += text;
+                }
+                const bool ok = int(captured.size()) == images && worst < 0.15;
+                std::printf("%s %zu images, off by %.2f frames at most, worst %.1f dB:%s\n", ok ? "ok  " : "FAIL", captured.size(), worst, lowest,
+                            list.c_str());
+                failures += !ok;
+            }
+        }
+        if (op == "fgshot")
+            for (size_t i = 0; checks::probe() && i < checks::probe()->captured.size(); i++)
+                write_ppm((value + std::to_string(i) + ".ppm").c_str(), checks::probe()->captured[i].pixels.data());
         if (op == "fps")
             failures += !checks::check_fps(std::atof(value.c_str()), [] { frames(1); });
         if (op == "mode")
@@ -1090,9 +1271,31 @@ int main(int argc, char** argv)
     vkFreeMemory(device, offscreen_memory, nullptr);
     for (auto s : rendered)
         vkDestroySemaphore(device, s, nullptr);
-    vkDestroySemaphore(device, acquired, nullptr);
-    vkDestroyFence(device, fence, nullptr);
+    for (const auto& own : in_flight)
+    {
+        vkDestroySemaphore(device, own.acquired, nullptr);
+        vkDestroyFence(device, own.fence, nullptr);
+    }
+    if (in_flight.empty())
+    {
+        vkDestroySemaphore(device, acquired, nullptr);
+        vkDestroyFence(device, fence, nullptr);
+    }
+    for (int i = 0; i < 2; i++)
+    {
+        vkDestroyImage(device, load_images[i], nullptr);
+        vkFreeMemory(device, load_memory[i], nullptr);
+    }
     vkDestroyCommandPool(device, pool, nullptr);
+    if (forget_swapchain)
+    {
+        SDL_DestroyWindow(window);
+        SDL_Quit(); // the connection to the compositor is gone
+        vkDestroyDevice(device, nullptr);
+        std::printf("ok   the device is destroyed\n");
+        std::fflush(stdout);
+        _exit(failures ? 1 : 0);
+    }
     vkDestroySwapchainKHR(device, swapchain, nullptr);
     if (present_compute)
     {
@@ -1112,6 +1315,6 @@ int main(int argc, char** argv)
     SDL_PollEvent(&e);
     SDL_DestroyWindow(window);
     SDL_Quit();
-    failures += input_failures + ngx_checks::failures();
+    failures += input_failures + present_wait_failures + ngx_checks::failures();
     return failures ? 1 : 0;
 }

@@ -66,6 +66,13 @@ foreach(variant srgb_format hdr10 scrgb)
     list(APPEND SHADER_HEADERS "${out}")
 endforeach()
 
+# --- Copies what frame generation needs of the game's images ---
+set(out "${SHADER_DIR}/fg_capture.inc")
+add_custom_command(OUTPUT "${out}"
+    COMMAND "${GLSLC}" -O -mfmt=num -o "${out}" "${CMAKE_CURRENT_SOURCE_DIR}/src/framegen/capture.comp"
+    DEPENDS src/framegen/capture.comp VERBATIM)
+list(APPEND SHADER_HEADERS "${out}")
+
 # --- OptiScaler's shaders, SPIR-V as numbers to include ---
 file(GLOB OPTISCALER_SHADERS CONFIGURE_DEPENDS third_party/optiscaler_shaders/*.spv)
 foreach(spv ${OPTISCALER_SHADERS})
@@ -84,10 +91,18 @@ add_library(nativescaler SHARED
     src/layer/device_features.cpp
     src/layer/frame_limit.cpp
     src/layer/layer.cpp
+    src/layer/low_latency.cpp
     src/layer/present_mode.cpp
     src/layer/sampler_overrides.cpp
     src/layer/spoofing.cpp
     src/layer/vulkan_requirements.cpp
+    src/framegen/clock.cpp
+    src/framegen/framegen.cpp
+    src/framegen/generator.cpp
+    src/framegen/inputs.cpp
+    src/framegen/present_timing.cpp
+    src/framegen/resources.cpp
+    src/framegen/swapchain.cpp
     src/hooks/dl_hooks.cpp
     src/hooks/got_hook.cpp
     src/inputs/ffx_hooks.cpp
@@ -101,6 +116,7 @@ add_library(nativescaler SHARED
     src/menu/fps_overlay.cpp
     src/menu/menu.cpp
     src/menu/menu_blur.cpp
+    src/menu/menu_framegen.cpp
     src/menu/menu_latency.cpp
     src/menu/menu_post.cpp
     src/menu/menu_textures.cpp
@@ -286,6 +302,9 @@ if(NATIVESCALER_TESTS)
     target_include_directories(testrequirements PRIVATE src)
     target_include_directories(testrequirements SYSTEM PRIVATE "${VULKAN_HEADERS_DIR}")
     target_compile_options(testrequirements PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    add_executable(testpacer tests/pacer_test.cpp)
+    target_include_directories(testpacer PRIVATE src)
+    target_compile_options(testpacer PRIVATE -Wall -Wextra)
     add_executable(testlatency tests/latency.cpp)
     target_include_directories(testlatency SYSTEM PRIVATE "${VULKAN_HEADERS_DIR}")
     target_link_libraries(testlatency PRIVATE "${VULKAN_LIBRARY}" ${CMAKE_DL_LIBS})

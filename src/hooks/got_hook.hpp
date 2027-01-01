@@ -34,6 +34,7 @@ struct GotScan
     std::vector<Module> modules;           // of the last search, in the dynamic linker's order
     std::vector<uintptr_t> excluded;       // addresses inside modules to leave alone
     int slots = 0;                         // patched in the modules that are loaded
+    int unfinished = 0;                    // searches in a row that found a module another thread was still loading
 };
 bool modules_changed(const GotScan& scan);
 void install_got_hooks(std::span<const GotHook> hooks, GotScan& scan); // not thread-safe for one scan

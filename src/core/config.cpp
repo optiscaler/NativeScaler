@@ -182,6 +182,24 @@ template <typename ConfigType, typename Visitor> void visit_options(ConfigType& 
           "What runs in place of the game's DLSS: ffx (amd_fidelityfx_upscaler_vk.so, FSR 4.x), fsr31, fsr22 (FSR 2.3),\n"
           "; the name of a custom upscaler, or dlss (leaves it alone, read when the game starts)\n"
           "; Default (auto) is ffx, or fsr31 when that can't run, and dlss with an NVIDIA GPU", c.VulkanUpscaler);
+    visit("FrameGen", "Enabled", "Enables Frame Generation\n; true or false - Default (auto) is false", c.FGEnabled);
+    visit("FrameGen", "FGInput",
+          "Selected FG Input/Source, read when the game starts\n"
+          "; upscaler - Upscaler must be enabled\n"
+          "; nofg, upscaler - Default (auto) is nofg", c.FGInput);
+    visit("FrameGen", "FGOutput",
+          "Selected FG Output, read when the game starts\n"
+          "; flipmeter - frames of the FGNvngxReplacement, shown in time by the compositor or NativeScaler\n"
+          "; nofg, flipmeter - Default (auto) is nofg", c.FGOutput);
+    visit("FrameGen", "FGNvngxReplacement",
+          "What generates the frames: nothing yet\n"
+          "; Default (auto) is the first one there is", c.FGNvngxReplacement);
+    visit("FrameGen", "SkipReset",
+          "Ignores Reset signals coming from FG inputs\n; true or false - Default (auto) is false", c.FGSkipReset);
+    visit("FlipMeter", "InterpolationCount",
+          "Sets interpolated frame count (MFG) of the Flip Meter output\n"
+          "; 1 = 2X | 2 = 3X | 3 = 4X | 4 = 5X | 5 = 6X\n"
+          "; Default (auto) is 1", c.FGFlipMeterInterpolationCount);
     visit("Inputs", "EnableDlssInputs",
           "Hook NVIDIA's NGX (libnvidia-ngx.so.1) and use Dlss Inputs, read when the game starts\n"
           "; true or false - Default (auto) is true", c.EnableDlssInputs);
@@ -191,6 +209,7 @@ template <typename ConfigType, typename Visitor> void visit_options(ConfigType& 
     visit("Framerate", "FramerateLimit",
           "Frame rate limit that uses Reflex whenever possible\n"
           "; This includes any tech that replaces Reflex like XeLL or AntiLag 2\n"
+          "; Generated frames count too, 120 with 2X is 60 from the game\n"
           "; float - Default (auto) is 0.0 (disabled)", c.FramerateLimit);
     visit("FSR", "VerticalFov", "Camera vertical FOV for FSR 3.1, 0.0 to 180.0 - Default (auto) is 60.0", c.FsrVerticalFov);
     visit("FSR", "HorizontalFov", "Used when the vertical one isn't set, 0.0 to 180.0 - Default (auto) is off",
@@ -408,6 +427,11 @@ template <typename ConfigType, typename Visitor> void visit_options(ConfigType& 
           "6 Low latency timings\n"
           "; 7 = Custom\n"
           "; 0 to 7 - Default (auto) is 5", c.FpsOverlayType);
+    visit("Menu", "FGShortcutKey",
+          "Shortcut key for FG enabled/disabled\n"
+          "; https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes\n"
+          "; Integer value - Default (auto) is 0x23 -> VK_END/End key\n"
+          "; -1 -> No shortcut key", c.FGShortcutKey);
     visit("Menu", "FpsShortcutKey",
           "Shortcut key for FPS overlay\n"
           "; https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes\n"
@@ -563,6 +587,8 @@ void limit_settings(Config& c)
     limit(c.OutputScalingMultiplier, 0.5f, 3.0f);
 
     // These aren't limited but ignored
+    if (const int count = c.FGFlipMeterInterpolationCount.value_or_default(); count < 1 || count > 5)
+        c.FGFlipMeterInterpolationCount.reset();
     if (c.AnisotropyOverride.has_value() && (c.AnisotropyOverride.value() > 16 || c.AnisotropyOverride.value() < 1))
         c.AnisotropyOverride.reset();
     if (c.MipmapBiasOverride.has_value() && (c.MipmapBiasOverride.value() > 15.0f || c.MipmapBiasOverride.value() < -15.0f))

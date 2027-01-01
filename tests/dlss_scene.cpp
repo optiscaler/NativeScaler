@@ -308,6 +308,8 @@ static bool create_images()
     return true;
 }
 
+void set_command_buffer(VkCommandBuffer cmd) { ctx.cmd = cmd; }
+
 void set_motion(float x, float y)
 {
     motion_x = x;
@@ -326,7 +328,7 @@ bool record(VkImage image, VkExtent2D image_size)
     const float sx = float(output.width) / float(render.width), sy = float(output.height) / float(render.height);
     auto* pixels = static_cast<uint16_t*>(upload.data);
     last_input.resize(size_t(render.width) * render.height * 3);
-    for (uint32_t y = 0; y < render.height; y++)
+    for (uint32_t y = 0; y < render.height && !(options.still && frame); y++)
         for (uint32_t x = 0; x < render.width; x++)
         {
             float rgb[3];
@@ -447,6 +449,29 @@ static bool finish(bool ok, VkImage image, VkExtent2D image_size)
     return ok;
 }
 
+void replace_images()
+{
+    vkQueueWaitIdle(ctx.queue);
+    const int old_frame = frame;
+    const float x = offset_x, y = offset_y;
+    std::vector<VkImage> before;
+    for (auto* t : { &color, &depth, &motion, &mask, &target, &color_half, &target_half })
+    {
+        before.push_back(t->image);
+        vkDestroyImageView(ctx.device, t->view, nullptr);
+        vkDestroyImage(ctx.device, t->image, nullptr);
+        *t = {};
+    }
+    destroy(upload);
+    destroy(readback);
+    create_images();
+    frame = old_frame, offset_x = x, offset_y = y;
+    int same = 0;
+    for (const auto* t : { &color, &depth, &motion, &target })
+        same += std::find(before.begin(), before.end(), t->image) != before.end();
+    std::printf("new images, %d of 4 have a handle of an old one\n", same);
+}
+
 void release()
 {
     if (backend)
@@ -506,6 +531,44 @@ Quality measure()
         }
     const auto psnr = [&](double sum) { return -10.0 * std::log10(std::max(sum / double(count), 1e-10)); };
     return { psnr(upscaled), psnr(bilinear) };
+}
+
+Position position(const uint32_t* pixels, VkExtent2D size, double from, double to)
+{
+    const auto psnr = [&](double at, uint32_t step) {
+        double sum = 0;
+        size_t count = 0;
+        for (uint32_t y = size.height / 5; y < size.height * 4 / 5; y += step)
+            for (uint32_t x = size.width / 5; x < size.width * 4 / 5; x += step, count += 3)
+            {
+                float exact[3] {};
+                for (int s = 0; s < 4; s++)
+                {
+                    float rgb[3];
+                    shade(float(x) + (float(s % 2) + 0.5f) / 2 - offset_x - float(at) * motion_x,
+                          float(y) + (float(s / 2) + 0.5f) / 2 - offset_y - float(at) * motion_y, rgb);
+                    for (int c = 0; c < 3; c++)
+                        exact[c] += rgb[c] / 4;
+                }
+                const uint32_t p = pixels[size_t(y) * size.width + x];
+                for (int c = 0; c < 3; c++)
+                {
+                    const double d = double(p >> (16 - c * 8) & 255) / 255 - double(exact[c]);
+                    sum += d * d;
+                }
+            }
+        return -10.0 * std::log10(std::max(sum / double(count), 1e-10));
+    };
+    Position best { 0, -100 };
+    for (double at = from; at <= to; at += 0.1)
+        if (const double q = psnr(at, 7); q > best.psnr)
+            best = { at, q };
+    const double around = best.frame;
+    best.psnr = -100;
+    for (double at = around - 0.1; at <= around + 0.1; at += 0.02)
+        if (const double q = psnr(at, 3); q > best.psnr)
+            best = { at, q };
+    return best;
 }
 
 bool dump(const char* path)

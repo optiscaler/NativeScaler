@@ -26,11 +26,32 @@ Includes have the path from `src`.
 | `layer.cpp` | Vulkan layer entry points, instance/device tracking, swapchain and present hooks |
 | `present_mode.cpp` | present mode override |
 | `frame_limit.cpp` | FPS limit after the present |
+| `low_latency.cpp` | where a low latency technique connects, there is none yet |
 | `sampler_overrides.cpp` | mipmap bias and anisotropic filtering of the game's samplers, from OptiScaler |
 | `spoofing.cpp` | shows the game an NVIDIA GPU and its extensions, from OptiScaler |
 | `device_features.cpp` | adds what the upscalers need to the game's `vkCreateDevice` |
 | `vulkan_requirements.cpp` | reads the text an upscaler lists its Vulkan features in, `vulkan_requirements.ini` |
 | `vulkan_features.inc` | all Vulkan device features by name, written by `generate_vulkan_features.py` |
+
+**`src/framegen`**: frame generation, only there when it was on when the game started
+
+| File | Role |
+|------|------|
+| `framegen.cpp` | settings, the extra queue, the generator in use, hooks of the swapchain functions |
+| `swapchain.cpp` | the swapchain the game gets: takes its frames, and shows them and the generated ones from threads of its own |
+| `generator.hpp`, `generator.cpp` | the interface of everything that makes frames, and the list of them |
+| `inputs.cpp`, `capture.comp` | copies depth and motion vectors at the upscaler's call, and finds those that belong to a present |
+| `pacer.hpp` | when each frame is to be shown, from flipmeter-linux |
+| `present_timing.cpp` | `VK_EXT_present_timing`: presents that the compositor holds |
+| `resources.cpp`, `clock.cpp` | images and barriers, time and waiting |
+
+To add a generator, implement `Generator` and put it into the list in `generator.cpp`. It gets the game's image, depth and motion vectors and records
+all frames into one command buffer. Everything else is the same for all of them: menu, pacing, the swapchain.
+Switches of its own go into `GeneratorEntry::options`, the menu and the ini then have them.
+
+To add a low latency technique, implement `low_latency::Tech` and give it to `low_latency::set`. It hears of the game's presents, when the GPU is through
+with a frame, every present to the driver (which it can add structs to) and when it was displayed, and it can wait before the game's next frame. GPU
+times of single submits (LatencyFleX 2's `BeforeSubmit`) would need another call from the `vkQueueSubmit` hooks in `layer.cpp`.
 
 **`src/hooks`**: redirecting functions in the game's modules
 
@@ -64,6 +85,7 @@ Includes have the path from `src`.
 | `overlay.cpp` | draws ImGui onto the swapchain image inside `vkQueuePresentKHR` |
 | `menu.cpp` | the menu: window, tabs, boxes and splash, from OptiScaler |
 | `menu_post.cpp` | the sharpness, output scaling, shader times and magnifier boxes |
+| `menu_framegen.cpp` | the Frame Gen tab |
 | `menu_latency.cpp` | the framerate and V-Sync boxes |
 | `menu_textures.cpp` | the mipmap bias and anisotropic filtering boxes |
 | `menu_blur.cpp` | blurs the presented image for the menu's background, from OptiScaler |
@@ -94,6 +116,7 @@ Includes have the path from `src`.
 | `latency.cpp`, `probe_layer.cpp` | games without a window for the frame limit and present mode, and a layer that sees what the driver gets |
 | `samplers.cpp` | creates samplers and compares what the driver gets with the overrides |
 | `custom_requirements.cpp` | creates devices with custom upscalers that have a `vulkan_requirements.ini`, and compares what the driver gets |
+| `pacer_test.cpp` | the frame generation's pacer with made up games, without a GPU |
 | `requirements_test.cpp` | reading that file, and the table of Vulkan features, without a GPU |
 | `dlss_scene.cpp`, `fake_ngx.cpp` | its DLSS integration, and an NGX library that always refuses |
 | `ffx_consumer.cpp`, `fake_ffx.cpp`, `ffx_module.cpp` | a program with the FidelityFX API, a library of its own that always refuses, and a module that is loaded late |
@@ -130,6 +153,19 @@ between FSR 4, 3.1 and 2 while it runs, with `NATIVESCALER_RELOAD=1` and `NATIVE
         set:Upscalers.VulkanUpscaler=fsr22 wait:40 quality:2
 ```
 
+Frame generation, with `Enabled=true`, `FGInput=upscaler` and `FGOutput=flipmeter` in `[FrameGen]` and the probe layer
+below. `fg:N` takes the images that the driver gets and looks where the scene is in each of them, `fgshot:PREFIX` saves them.
+`NATIVESCALER_FLIP_METER=cpu` turns `VK_EXT_present_timing` off:
+
+```sh
+    VK_ADD_LAYER_PATH=$PWD/build/test_layers VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation:VK_LAYER_NATIVESCALER_probe \
+        build/testapp_lazy --dlss --size=1280x720 scene:12,5 wait:12 fg:2
+```
+
+The log says at the end how even the frames were on the display. Only a visible window gets those times. Hyprland can have one without a monitor: start
+another one inside of it with `HYPRLAND_NO_SD_VARS=1`, `hyprctl -i ... output create headless` and disable its first output.
+`--present-wait` is for games with `VK_KHR_present_wait`. `build/testpacer` needs no GPU.
+
 `testapp_static_*` have NGX linked statically, as most games do; with
 `-DNATIVESCALER_NGX_SDK=/path/libnvsdk_ngx.a` there are also `testapp_sdk_*` with NVIDIA's own (not to be distributed):
 
@@ -140,6 +176,9 @@ between FSR 4, 3.1 and 2 while it runs, with `NATIVESCALER_RELOAD=1` and `NATIVE
 `build/testrequirements` checks the text upscalers list their Vulkan features in, `testrequirements FILE` shows what is read from one.
 `build/testconfig` checks loading and saving, `testconfig resave FILE` loads and saves a file. `build/testspoofing --device` prints what a program
 sees of its GPU, compare it with `NATIVESCALER=0`; `testapp_lazy --dlss --nvidia-only` needs spoofing.
+
+A game that waits for the GPU after each frame hides many problems. `--gpu-load=N --in-flight=3` keeps the GPU busy and goes on with the next frame, `images:N`
+replaces the images under a feature, and with `NS_FRAME_TIMES=1` `fps:` prints the last frame times. 700 is about 16 ms on an RX 9070 XT.
 
 GPU times from these tests are only good for comparing upscalers in the same run: the GPU has little to do and lowers its clocks, by four times and more.
 Run them with `gamemoderun` or something else that raises the clocks, and keep the GPU busy.

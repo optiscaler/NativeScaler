@@ -1,6 +1,7 @@
 #include "upscalers/upscaler.hpp"
 #include "core/config.hpp"
 #include "core/log.hpp"
+#include "framegen/framegen.hpp"
 #include "layer/device_features.hpp"
 #include "layer/spoofing.hpp"
 #include "menu/notifications.hpp"
@@ -765,6 +766,43 @@ void set_camera(ffxDispatchDescUpscale& desc, const Settings& s, const DispatchI
 }
 } // namespace
 
+namespace
+{
+void hand_to_framegen(Feature& feature, const DispatchInfo& info)
+{
+    if (!feature.device->framegen)
+        return;
+    const auto image = [](const Image& i) { return framegen::Image { i.image, VK_NULL_HANDLE, i.format, i.size }; };
+    const auto used = [](const Image& i, VkExtent2D size) {
+        return VkExtent2D { std::min(i.size.width, size.width), std::min(i.size.height, size.height) };
+    };
+    const auto display = info.upscale.width ? info.upscale : feature.create_info.output;
+    framegen::CaptureInfo capture;
+    capture.cmd = info.cmd;
+    capture.depth = image(info.depth);
+    capture.motion = image(info.motion);
+    // From the format, games pass depth with a colour aspect
+    const auto depth = info.depth.format;
+    capture.depth_aspect = depth == VK_FORMAT_D32_SFLOAT || depth == VK_FORMAT_D32_SFLOAT_S8_UINT || depth == VK_FORMAT_D16_UNORM ||
+                                   depth == VK_FORMAT_D16_UNORM_S8_UINT || depth == VK_FORMAT_D24_UNORM_S8_UINT || depth == VK_FORMAT_X8_D24_UNORM_PACK32
+                               ? VK_IMAGE_ASPECT_DEPTH_BIT
+                               : VK_IMAGE_ASPECT_COLOR_BIT;
+    auto& data = capture.data;
+    data.depth_size = used(info.depth, info.render);
+    data.motion_size = used(info.motion, feature.effective.low_res_motion ? info.render : display);
+    std::copy_n(info.motion_scale, 2, data.motion_scale);
+    std::copy_n(info.jitter, 2, data.jitter);
+    if (info.camera_near > 0.0f && info.camera_far > 0.0f)
+        std::tie(data.camera_near, data.camera_far) = std::minmax(info.camera_near, info.camera_far);
+    data.camera_fov = info.camera_fov;
+    data.depth_inverted = feature.effective.depth_inverted;
+    data.jittered_motion = feature.effective.jittered_motion;
+    data.reset = info.reset;
+    data.gpu = feature.gpu;
+    feature.device->framegen->capture(capture);
+}
+} // namespace
+
 bool dispatch(Feature& feature, const DispatchInfo& info)
 {
     collect(*feature.device);
@@ -775,6 +813,7 @@ bool dispatch(Feature& feature, const DispatchInfo& info)
         feature.jitters.emplace(info.jitter[0], info.jitter[1]);
 
     bool ready = feature.ensure_context(s, info.render, bool(info.exposure));
+    hand_to_framegen(feature, info); // also when the upscaler fails, it only needs what goes into it
     Image output;
     if (ready && !(output = feature.begin_post(s, info, sharpness)))
     {

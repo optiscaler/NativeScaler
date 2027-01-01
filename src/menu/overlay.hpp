@@ -5,6 +5,7 @@
 
 #include <array>
 #include <chrono>
+#include <functional>
 #include <vector>
 
 struct ImGuiContext;
@@ -21,6 +22,12 @@ class Overlay
     void on_create_swapchain(VkSwapchainKHR handle, const VkSwapchainCreateInfoKHR& info);
     void on_destroy_swapchain(VkSwapchainKHR handle);
     VkResult present(VkQueue queue, const VkPresentInfoKHR& info);
+
+    // With frame generation, in place of present(): once for each of the game's presents, whether there is anything to draw, and then
+    // the same on all of its frames. They are images of framegen::Swapchain in PRESENT_SRC_KHR, which stay until on_destroy_swapchain.
+    // Returns what the next one has to wait for, null when nothing was drawn and wait is still to be waited for
+    bool begin_frame(VkExtent2D screen);
+    VkSemaphore draw_frame(VkQueue queue, VkSwapchainKHR handle, const std::vector<VkImage>& images, VkSemaphore wait);
 
     DeviceData& device() { return m_device; }
     VkQueue queue() const { return m_queue; }
@@ -53,8 +60,10 @@ class Overlay
         VkSemaphore given = VK_NULL_HANDLE, drawn = VK_NULL_HANDLE;
     };
 
-    bool draw(VkQueue queue, Swapchain& swapchain, uint32_t image_index, uint32_t wait_count,
-              const VkSemaphore* waits);
+    // The same on each of the images, the last one's semaphore is signaled. Null when it failed
+    VkSemaphore draw_locked(VkQueue queue, VkSwapchainKHR handle, const std::function<bool(Swapchain&, std::vector<uint32_t>&)>& find,
+                            uint32_t wait_count, const VkSemaphore* waits);
+    bool draw(VkQueue queue, Swapchain& swapchain, const std::vector<uint32_t>& indices, uint32_t wait_count, const VkSemaphore* waits);
     bool ensure_queue(VkQueue queue);
     bool start(VkQueue queue, uint32_t family); // with the first queue that draws
     bool ensure_transfer(uint32_t family);
@@ -64,6 +73,7 @@ class Overlay
     bool record_transfer(VkCommandBuffer cmd, VkImage image, uint32_t from, uint32_t to);
     bool ensure_renderer(const Swapchain& swapchain);
     bool ensure_images(VkSwapchainKHR handle, Swapchain& swapchain);
+    bool add_image(Swapchain& swapchain, VkImage image);
     void wait_frames();
     void ensure_blur(Swapchain& swapchain); // creates or releases what the menu needs for it
     void destroy_images(Swapchain& swapchain);

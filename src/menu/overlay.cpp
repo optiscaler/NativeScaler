@@ -1,5 +1,6 @@
 #include "menu/overlay.hpp"
 #include "core/log.hpp"
+#include "framegen/framegen.hpp"
 #include "menu/input/input.hpp"
 #include "menu/menu.hpp"
 
@@ -163,6 +164,33 @@ void Overlay::on_destroy_swapchain(VkSwapchainKHR handle)
     m_swapchains.erase(it);
 }
 
+// Only one swapchain: more than one per present is practically unheard of in games.
+VkSemaphore Overlay::draw_locked(VkQueue queue, VkSwapchainKHR handle, const std::function<bool(Swapchain&, std::vector<uint32_t>&)>& find,
+                                 uint32_t wait_count, const VkSemaphore* waits)
+{
+    std::lock_guard lock(m_mutex);
+    const auto it = m_swapchains.find(handle);
+    // When the game presents from a queue without graphics, its other threads may be using the one that draws. Waiting for the
+    // last frame comes before the lock. The game may hold it for long, for one that waits for this very thread it would be forever
+    std::unique_lock<std::timed_mutex> game_queue;
+    bool ready = it != m_swapchains.end();
+    if (const VkQueue graphics = m_device.graphics_queue; ready && graphics && graphics != queue)
+    {
+        if (const auto fence = m_frames[m_frame].fence)
+            m_device.WaitForFences(m_device.handle, 1, &fence, VK_TRUE, UINT64_MAX);
+        game_queue = std::unique_lock(m_device.graphics_queue_mutex, std::chrono::milliseconds(50));
+        ready = game_queue.owns_lock();
+    }
+    if (!ready || !ensure_queue(queue))
+        return VK_NULL_HANDLE;
+    ScopedContext scope(this, m_imgui);
+    auto& swapchain = it->second;
+    std::vector<uint32_t> indices;
+    if (!ensure_renderer(swapchain) || !find(swapchain, indices) || !draw(queue, swapchain, indices, wait_count, waits))
+        return VK_NULL_HANDLE;
+    return swapchain.images[indices.back()].rendered;
+}
+
 VkResult Overlay::present(VkQueue queue, const VkPresentInfoKHR& info)
 {
     VkExtent2D screen {};
@@ -172,42 +200,46 @@ VkResult Overlay::present(VkQueue queue, const VkPresentInfoKHR& info)
         if (const auto it = m_swapchains.find(info.pSwapchains[0]); it != m_swapchains.end())
             screen = it->second.extent;
     }
-    if (!menu::present(screen))
+    if (!menu::present(screen) || info.swapchainCount == 0)
         return m_device.QueuePresentKHR(queue, &info);
 
-    std::vector<VkSemaphore> rendered;
-    {
-        std::lock_guard lock(m_mutex);
-        // Only the first swapchain: more than one per present is practically unheard of in games.
-        const auto it = info.swapchainCount > 0 ? m_swapchains.find(info.pSwapchains[0]) : m_swapchains.end();
-        // When the game presents from a queue without graphics, its other threads may be using the one that draws. Waiting for the
-        // last frame comes before the lock. The game may hold it for long, for one that waits for this very thread it would be forever
-        std::unique_lock<std::timed_mutex> game_queue;
-        bool ready = it != m_swapchains.end();
-        if (const VkQueue graphics = m_device.graphics_queue; ready && graphics && graphics != queue)
-        {
-            if (const auto fence = m_frames[m_frame].fence)
-                m_device.WaitForFences(m_device.handle, 1, &fence, VK_TRUE, UINT64_MAX);
-            game_queue = std::unique_lock(m_device.graphics_queue_mutex, std::chrono::milliseconds(50));
-            ready = game_queue.owns_lock();
-        }
-        if (ready && ensure_queue(queue))
-        {
-            ScopedContext scope(this, m_imgui);
-            auto& swapchain = it->second;
-            const uint32_t index = info.pImageIndices[0];
-            if (ensure_renderer(swapchain) && ensure_images(it->first, swapchain) && index < swapchain.images.size() &&
-                draw(queue, swapchain, index, info.waitSemaphoreCount, info.pWaitSemaphores))
-                rendered.push_back(swapchain.images[index].rendered);
-        }
-    }
-    if (rendered.empty())
+    const auto rendered = draw_locked(
+        queue, info.pSwapchains[0],
+        [&](Swapchain& swapchain, std::vector<uint32_t>& indices) {
+            indices.push_back(info.pImageIndices[0]);
+            return ensure_images(info.pSwapchains[0], swapchain) && indices[0] < swapchain.images.size();
+        },
+        info.waitSemaphoreCount, info.pWaitSemaphores);
+    if (!rendered)
         return m_device.QueuePresentKHR(queue, &info);
 
     VkPresentInfoKHR modified = info;
-    modified.waitSemaphoreCount = uint32_t(rendered.size());
-    modified.pWaitSemaphores = rendered.data();
+    modified.waitSemaphoreCount = 1;
+    modified.pWaitSemaphores = &rendered;
     return m_device.QueuePresentKHR(queue, &modified);
+}
+
+bool Overlay::begin_frame(VkExtent2D screen) { return menu::present(screen); }
+
+VkSemaphore Overlay::draw_frame(VkQueue queue, VkSwapchainKHR handle, const std::vector<VkImage>& images, VkSemaphore wait)
+{
+    return draw_locked(
+        queue, handle,
+        [&](Swapchain& swapchain, std::vector<uint32_t>& indices) {
+            for (const auto image : images)
+            {
+                auto it = std::ranges::find_if(swapchain.images, [&](const Image& known) { return known.image == image; });
+                if (it == swapchain.images.end())
+                {
+                    if (!add_image(swapchain, image))
+                        return false;
+                    it = swapchain.images.end() - 1;
+                }
+                indices.push_back(uint32_t(it - swapchain.images.begin()));
+            }
+            return !indices.empty();
+        },
+        1, &wait);
 }
 
 // The queue to draw on: the presenting one, or one of the game's with graphics when that can't
@@ -441,7 +473,8 @@ bool Overlay::ensure_renderer(const Swapchain& swapchain)
     init.Queue = m_queue;
     init.DescriptorPoolSize = 16;
     init.MinImageCount = 2;
-    init.ImageCount = uint32_t(m_frames.size());
+    // Each drawing takes the next of its vertex buffers, and there is one for every generated frame
+    init.ImageCount = uint32_t(m_frames.size() * (framegen::active() ? framegen::kMaxGenerated + 1 : 1));
     init.PipelineInfoMain.RenderPass = m_render_pass;
     init.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
     init.CheckVkResultFn = [](VkResult result) { check(result, "a call of the ImGui backend"); };
@@ -471,35 +504,38 @@ bool Overlay::ensure_images(VkSwapchainKHR handle, Swapchain& swapchain)
     if (!check(m_device.GetSwapchainImagesKHR(m_device.handle, handle, &count, images.data()), "vkGetSwapchainImagesKHR"))
         return false;
 
-    swapchain.images.resize(count);
-    for (uint32_t i = 0; i < count; i++)
-    {
-        auto& image = swapchain.images[i];
-        image.image = images[i];
-
-        VkImageViewCreateInfo view_info { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
-        view_info.image = image.image;
-        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        view_info.format = swapchain.format;
-        view_info.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-        VkFramebufferCreateInfo framebuffer_info { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
-        framebuffer_info.renderPass = m_render_pass;
-        framebuffer_info.attachmentCount = 1;
-        framebuffer_info.pAttachments = &image.view;
-        framebuffer_info.width = swapchain.extent.width;
-        framebuffer_info.height = swapchain.extent.height;
-        framebuffer_info.layers = 1;
-        const VkSemaphoreCreateInfo semaphore_info { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-
-        if (!check(m_device.CreateImageView(m_device.handle, &view_info, nullptr, &image.view), "vkCreateImageView") ||
-            !check(m_device.CreateFramebuffer(m_device.handle, &framebuffer_info, nullptr, &image.framebuffer), "vkCreateFramebuffer") ||
-            !check(m_device.CreateSemaphore(m_device.handle, &semaphore_info, nullptr, &image.rendered), "vkCreateSemaphore"))
+    for (const auto image : images)
+        if (!add_image(swapchain, image))
         {
             destroy_images(swapchain);
             return false;
         }
-    }
     return true;
+}
+
+bool Overlay::add_image(Swapchain& swapchain, VkImage handle)
+{
+    Image image;
+    image.image = handle;
+    VkImageViewCreateInfo view_info { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+    view_info.image = image.image;
+    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view_info.format = swapchain.format;
+    view_info.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    VkFramebufferCreateInfo framebuffer_info { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
+    framebuffer_info.renderPass = m_render_pass;
+    framebuffer_info.attachmentCount = 1;
+    framebuffer_info.pAttachments = &image.view;
+    framebuffer_info.width = swapchain.extent.width;
+    framebuffer_info.height = swapchain.extent.height;
+    framebuffer_info.layers = 1;
+    const VkSemaphoreCreateInfo semaphore_info { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+
+    const bool ok = check(m_device.CreateImageView(m_device.handle, &view_info, nullptr, &image.view), "vkCreateImageView") &&
+                    check(m_device.CreateFramebuffer(m_device.handle, &framebuffer_info, nullptr, &image.framebuffer), "vkCreateFramebuffer") &&
+                    check(m_device.CreateSemaphore(m_device.handle, &semaphore_info, nullptr, &image.rendered), "vkCreateSemaphore");
+    swapchain.images.push_back(image);
+    return ok;
 }
 
 void Overlay::ensure_blur(Swapchain& swapchain)
@@ -521,11 +557,11 @@ void Overlay::ensure_blur(Swapchain& swapchain)
     swapchain.can_blur = m_blur->create(swapchain.blur, swapchain.format, swapchain.extent); // no new attempt every frame
 }
 
-bool Overlay::draw(VkQueue queue, Swapchain& swapchain, uint32_t image_index, uint32_t wait_count,
+bool Overlay::draw(VkQueue queue, Swapchain& swapchain, const std::vector<uint32_t>& indices, uint32_t wait_count,
                    const VkSemaphore* waits)
 {
     auto& frame = m_frames[m_frame];
-    auto& image = swapchain.images[image_index];
+    auto& image = swapchain.images[indices.back()]; // the only one without frame generation
     if (!check(m_device.WaitForFences(m_device.handle, 1, &frame.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences"))
         return false;
 
@@ -567,11 +603,14 @@ bool Overlay::draw(VkQueue queue, Swapchain& swapchain, uint32_t image_index, ui
         m_blur->record(frame.cmd, swapchain.blur, image.image, menu::blur_strength());
     VkRenderPassBeginInfo pass { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
     pass.renderPass = m_render_pass;
-    pass.framebuffer = image.framebuffer;
     pass.renderArea.extent = swapchain.extent;
-    m_device.CmdBeginRenderPass(frame.cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), frame.cmd);
-    m_device.CmdEndRenderPass(frame.cmd);
+    for (const auto index : indices)
+    {
+        pass.framebuffer = swapchain.images[index].framebuffer;
+        m_device.CmdBeginRenderPass(frame.cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
+        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), frame.cmd);
+        m_device.CmdEndRenderPass(frame.cmd);
+    }
     if (transfer)
         change_owner(frame.cmd, image.image, m_queue_family, m_present_family, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                      VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0);

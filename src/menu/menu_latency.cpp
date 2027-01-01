@@ -39,6 +39,7 @@ void RenderFramerateSettings(const FrameInfo&)
 
     float fpsSliderMax = (float) std::max(200, refreshRate);
     ImGui::SliderFloat("FPS Limit", &_limitFps, 0, fpsSliderMax, "%.0f");
+    ShowTooltip("Limits what is shown, generated frames count too:\n120 with 2X frame generation is 60 from the game");
 
     if (ImGui::Button("Apply Limit"))
     {

@@ -5,6 +5,7 @@
 #include "core/config.hpp"
 #include "core/log.hpp"
 #include "core/plugins.hpp"
+#include "framegen/framegen.hpp"
 #include "inputs/ffx_input.hpp"
 #include "inputs/ngx.hpp"
 #include "layer/frame_limit.hpp"
@@ -13,6 +14,7 @@
 #include "menu/fps_overlay.hpp"
 #include "menu/input/input.hpp"
 #include "menu/input/keys.hpp"
+#include "menu/menu_framegen.hpp"
 #include "menu/menu_latency.hpp"
 #include "menu/menu_post.hpp"
 #include "menu/menu_textures.hpp"
@@ -43,7 +45,8 @@ namespace
 {
 bool inited = false;
 
-RingBuffer<float, plotWidth> gFrameTimes;
+RingBuffer<float, plotWidth> gFrameTimes;     // of what is shown, with frame generation more than the game's
+RingBuffer<float, plotWidth> gGameFrameTimes;
 RingBuffer<float, plotWidth> gUpscalerTimes;
 upscaler::Status currentFeature; // refreshed before the menu is drawn
 double lastTime = 0.0;
@@ -277,12 +280,18 @@ std::vector<CompactStatus> GetCompactStatus()
                              fps_overlay::ExtraUpscalers(currentFeature.instances).c_str(), UpscaleRatio()),
                StatusOk() }; // Ratio is the last one, narrow panes cut the end
 
+    // As in OptiScaler only while there is a frame generation
+    CompactStatus fg { "FG", "Off", ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) };
+    if (const auto status = framegen::status(); status.generated > 0)
+        fg = { "FG", StrFmt("Flip Meter %ux", status.generated + 1), StatusOk() };
+
     const bool vkSpoofing = config().VulkanSpoofing.value_or_default();
     const bool vkExtSpoofing = config().VulkanExtensionSpoofing.value_or_default();
     const char* spoofing = vkSpoofing && vkExtSpoofing ? "VLK + Ext" : vkSpoofing ? "VLK" : vkExtSpoofing ? "VLK Ext" : nullptr;
 
     return {
         sr,
+        fg,
         { "Input", source ? source : "None", source ? StatusOk() : StatusWarn() },
         { "Spoof", spoofing ? spoofing : "No", spoofing ? StatusOk() : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) },
     };
@@ -1551,8 +1560,9 @@ void RenderKeybindSettings(const FrameInfo&)
     keybind("Menu", config->ShortcutKey);
     keybind("FPS Overlay", config->FpsShortcutKey);
     keybind("FPS Overlay Cycle", config->FpsCycleShortcutKey);
+    keybind("Frame Generation", config->FGShortcutKey);
 
-    input::set_shortcuts(config->ShortcutKey.value_or_default(), config->FpsShortcutKey.value_or_default(),
+    input::set_shortcuts(config->ShortcutKey.value_or_default(), config->FGShortcutKey.value_or_default(), config->FpsShortcutKey.value_or_default(),
                          config->FpsCycleShortcutKey.value_or_default());
 }
 
@@ -1590,6 +1600,10 @@ constexpr MenuBox boxes[] = {
     { "output_scaling", "Upscaling", "Output Scaling", [](const FrameInfo& info) { if (IsUpscalerActive()) Card<FromStatus<RenderOutputScalingSettings>>(info); } },
     { "shader_times", "Upscaling", "Per shader GPU times", [](const FrameInfo& info) { if (IsUpscalerActive()) Card<FromStatus<RenderShaderTimes>>(info); } },
     { "magnifier", "Upscaling", "Magnifier", [](const FrameInfo& info) { if (IsUpscalerActive()) Card<FromStatus<RenderMagnifierSettings>>(info); } },
+
+    { "fg_selection", "Frame Gen", "Frame Generation", Card<RenderFrameGenerationSelection> },
+    { "fg_flipmeter", "Frame Gen", "Flip Meter Settings", nullptr, RenderFrameGenerationRuntimeSettings },
+    { "fg_nvngx", "Frame Gen", "Nvngx FG replacement", nullptr, RenderFrameGenerationRuntimeSettings },
 
     { "framerate", "Latency", "Framerate", Card<RenderFramerateSettings> },
     { "vsync", "Latency", "V-Sync", Card<RenderVsyncSettings> },
@@ -1825,6 +1839,7 @@ void RenderMainMenuTabs(const FrameInfo& info)
     static constexpr Tab tabs[] = {
         { "main", "Custom", RenderCustomTab, [] { return config().CustomTabEnabled.value_or_default(); } },
         { "main", "Upscaling", RenderUpscalingState },
+        { "main", "Frame Gen" },
         { "main", "Latency" },
         { "system", "Textures" },
         { "system", "Compatibility", [](const FrameInfo&) { if (!IsUpscalerActive()) ImGui::TextDisabled("No upscaler is active"); } },
@@ -2018,7 +2033,9 @@ void RenderMainMenuTabs(const FrameInfo& info)
 
 void RenderFrameTimeGraph()
 {
-    const float frameTime = gFrameTimes.At(plotWidth - 1);
+    // With frame generation what is shown, averaged as in the FPS overlay
+    const auto fg = framegen::status();
+    const float frameTime = fg.generated > 0 && fg.output_fps > 0.0f ? 1000.0f / fg.output_fps : gFrameTimes.At(plotWidth - 1);
 
     // The history starts out empty
     float sum = 0.0f;
@@ -2373,7 +2390,17 @@ bool present(VkExtent2D screen)
     const double now = MillisecondsNow();
 
     if (lastTime > 0.0)
-        gFrameTimes.Push((float) (now - lastTime));
+    {
+        const float gameTime = (float) (now - lastTime);
+        gGameFrameTimes.Push(gameTime);
+
+        // As in OptiScaler the output's own intervals while frames are generated
+        const auto intervals = framegen::take_intervals();
+        for (const float interval : intervals)
+            gFrameTimes.Push(interval);
+        if (intervals.empty() && framegen::status().generated == 0)
+            gFrameTimes.Push(gameTime);
+    }
     lastTime = now;
 
     if (reload_changed_config())
@@ -2382,7 +2409,9 @@ bool present(VkExtent2D screen)
         frame_limit::apply_config();
         present_mode::apply_config();
         sampler_overrides::apply_config();
+        framegen::apply_config();
     }
+    HandleFrameGenerationShortcut();
     if (!input::menu_visible)
         CloseMipmapBiasWindow();
 
@@ -2426,7 +2455,7 @@ bool draw(const FrameInfo& info)
     bool blurUsed = false;
     RenderSplashWindow();
     notifications::render(ImGui::GetIO().DisplaySize.y);
-    fps_overlay::RenderPerformanceOverlay({ lastTime, &gFrameTimes, &gUpscalerTimes,
+    fps_overlay::RenderPerformanceOverlay({ lastTime, &gFrameTimes, &gGameFrameTimes, &gUpscalerTimes,
                                             IsUpscalerActive() ? &currentFeature : nullptr, splashHeight });
 
     const bool visible = input::menu_visible;
@@ -2437,6 +2466,7 @@ bool draw(const FrameInfo& info)
         frame_limit::apply_config();
         present_mode::apply_config();
         sampler_overrides::apply_config();
+        framegen::apply_config();
     }
 
     input::want_text = visible && ImGui::GetIO().WantTextInput;

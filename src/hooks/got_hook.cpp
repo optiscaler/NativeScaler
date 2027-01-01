@@ -32,7 +32,29 @@ struct Context
     void* last_value = nullptr;
     GotScan* scan = nullptr;
     std::vector<GotScan::Module> modules {}; // the new ones and what was known of the others
+    bool unfinished = false;
 };
+
+// Another thread may be in dlopen: modules are in the list before they are relocated. With lazy binding the dynamic linker then adds the
+// base to whatever a slot holds, which makes garbage of an address of ours. The slots are relocated last and in order, and until then
+// they have small addresses from when the module was linked
+bool relocated(const dl_phdr_info* info, const ElfW(Sym)* symtab, const ElfW(Rela)* slots, size_t count, const ElfW(Rela)* others, size_t other_count)
+{
+    if (info->dlpi_addr == 0)
+        return true;
+    uintptr_t size = 0;
+    for (int i = 0; i < info->dlpi_phnum; i++)
+        if (const auto& ph = info->dlpi_phdr[i]; ph.p_type == PT_LOAD && ph.p_vaddr + ph.p_memsz > size)
+            size = ph.p_vaddr + ph.p_memsz;
+    while (count > 0)
+        if (const auto& rela = slots[--count]; ELF64_R_TYPE(rela.r_info) == kJumpSlot)
+            return __atomic_load_n(reinterpret_cast<uintptr_t*>(info->dlpi_addr + rela.r_offset), __ATOMIC_ACQUIRE) >= size;
+    while (other_count > 0) // built without a PLT. These hold 0 until then
+        if (const auto& rela = others[--other_count];
+            ELF64_R_TYPE(rela.r_info) == kGlobDat && ELF64_ST_BIND(symtab[ELF64_R_SYM(rela.r_info)].st_info) == STB_GLOBAL)
+            return __atomic_load_n(reinterpret_cast<uintptr_t*>(info->dlpi_addr + rela.r_offset), __ATOMIC_ACQUIRE) != 0;
+    return true;
+}
 
 // Whether the module was already there at the last search, which is then still good
 bool known_module(Context& ctx, const void* dynamic, const char* name)
@@ -132,6 +154,13 @@ int visit_module(dl_phdr_info* info, size_t, void* user)
     }
     if (!symtab || !strtab)
         return 0;
+    if (!relocated(info, symtab, tables[0].data, tables[0].bytes / sizeof(ElfW(Rela)), tables[1].data, tables[1].bytes / sizeof(ElfW(Rela))))
+    {
+        ctx.unfinished = true;
+        if (ctx.scan)
+            ctx.modules.pop_back(); // new again the next time
+        return 0;
+    }
 
     for (const auto& table : tables)
     {
@@ -196,6 +225,8 @@ int install_got_hooks(std::span<const GotHook> hooks)
 
 bool modules_changed(const GotScan& scan)
 {
+    if (scan.unfinished > 0 && scan.unfinished < 10000) // not forever, in case one only looks that way
+        return true;
     // Stops at the first module, all of them come with the same counters
     return dl_iterate_phdr([](dl_phdr_info* info, size_t, void* user) {
         const auto& last = *static_cast<const GotScan*>(user);
@@ -211,6 +242,7 @@ void install_got_hooks(std::span<const GotHook> hooks, GotScan& scan)
     dl_iterate_phdr(visit_module, &ctx);
     scan.modules = std::move(ctx.modules);
     scan.slots = ctx.patched;
+    scan.unfinished = ctx.unfinished ? scan.unfinished + 1 : 0;
 }
 
 int replace_saved_pointers(std::span<const SavedPointer> pointers, std::span<const uintptr_t> excluded)

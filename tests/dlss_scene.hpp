@@ -12,6 +12,7 @@ struct Context
     VkPhysicalDevice gpu;
     VkDevice device;
     VkCommandBuffer cmd;
+    VkQueue queue = VK_NULL_HANDLE;
 };
 
 // What games do differently. To be set before create
@@ -25,6 +26,7 @@ struct Options
     float mask = -1.0f; // value of a "bias current color" mask, none when negative
     float sharpness = 0.0f;
     float max_render = 1.0f; // the feature and its input images are that much larger than what is rendered, as with dynamic resolution
+    bool still = false; // every frame has the input of the first one, which costs no CPU time
     bool depth_edge = false; // the right half of the screen is nearer
 };
 extern Options options;
@@ -32,9 +34,13 @@ extern Options options;
 // All of it returns false when DLSS isn't available.
 bool init(const Context& context);
 bool create(VkExtent2D output, int quality); // also recreates, records nothing
+void set_command_buffer(VkCommandBuffer cmd); // for the calls that follow
 void set_motion(float x, float y);           // of the scene, in output pixels per frame
 // Uploads the next jittered frame, upscales it, and blits the result to the target, which is in TRANSFER_DST
 bool record(VkImage target, VkExtent2D target_size);
+// Other images for the same feature, as games may do. New ones often get the handles of the old. The old memory is never freed: an upscaler
+// that still writes to it only makes a wrong image then, and no page fault
+void replace_images();
 void release();
 void shutdown();
 
@@ -43,6 +49,13 @@ struct Quality
     double upscaled, bilinear; // PSNR against the exact image, of the last frame and of one enlarged input frame
 };
 Quality measure(); // after the last recorded frame has finished
+// How many frames from the last recorded one an image is, going by where things are in it: 0 for that one, -0.5 for halfway to the one
+// before. Looks between from and to. Needs a scene that moves. The pixels are 0xAARRGGBB
+struct Position
+{
+    double frame, psnr;
+};
+Position position(const uint32_t* pixels, VkExtent2D size, double from, double to);
 bool dump(const char* path); // the last upscaled image: width and height as uint32, then RGBA as float
 VkExtent2D render_size();
 

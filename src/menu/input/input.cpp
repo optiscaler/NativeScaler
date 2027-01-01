@@ -13,9 +13,10 @@ std::mutex g_mutex;
 std::vector<Event> g_events;
 } // namespace
 
-void set_shortcuts(int menu, int fps, int fps_cycle)
+void set_shortcuts(int menu, int fg, int fps, int fps_cycle)
 {
     shortcut_key = menu;
+    fg_shortcut_key = fg;
     fps_shortcut_key = fps;
     fps_cycle_shortcut_key = fps_cycle;
 }

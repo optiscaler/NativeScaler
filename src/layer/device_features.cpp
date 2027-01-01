@@ -85,6 +85,16 @@ Features=VkPhysicalDeviceCooperativeMatrixFeaturesKHR::cooperativeMatrix
 Features=VkPhysicalDeviceCooperativeMatrix2FeaturesNV::cooperativeMatrixConversions
 )") };
 
+// Without it frames are held by waiting
+const FeatureUser framegen { "Frame generation (built in)", parse_vulkan_requirements(R"(
+[Present timing]
+InstanceExtensions=VK_KHR_get_surface_capabilities2
+DeviceExtensions=VK_EXT_present_timing, VK_KHR_present_id2, VK_KHR_calibrated_timestamps
+Features=VkPhysicalDevicePresentTimingFeaturesEXT::presentTiming
+Features=VkPhysicalDevicePresentTimingFeaturesEXT::presentAtAbsoluteTime
+Features=VkPhysicalDevicePresentId2FeaturesKHR::presentId2
+)") };
+
 const FeatureUser textures { "Textures (built in)", parse_vulkan_requirements(R"(
 [Anisotropic filtering]
 Features=VkPhysicalDeviceFeatures::samplerAnisotropy

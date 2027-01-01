@@ -67,9 +67,11 @@ void apply_config()
     g_interval = fps > 0.0 ? int64_t(std::min(double(kSecond) / fps, 100.0 * kSecond)) : 0;
 }
 
-void sleep(VkDevice device, const VkPresentInfoKHR& info)
+int64_t interval() { return g_interval; }
+
+void sleep(VkDevice device, const VkPresentInfoKHR& info, uint32_t presents)
 {
-    const int64_t interval = g_interval;
+    const int64_t interval = g_interval * int64_t(presents);
     if (interval <= 0)
         return;
 
